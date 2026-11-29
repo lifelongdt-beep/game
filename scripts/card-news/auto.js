@@ -35,7 +35,16 @@ const summary = require('../news-summary');
 const log = (...a) => console.log('[카드뉴스 자동]', ...a);
 
 // ---- 1) 고르기 ----
-const headOf = (title) => (title.lastIndexOf(' - ') > 0 ? title.slice(0, title.lastIndexOf(' - ')) : title).trim();
+// 구글 뉴스 제목 끝의 " - 매체명"(가끔 두 번 붙음)을 떼어 낸다.
+const headOf = (title) => {
+  let t = String(title || '').trim();
+  for (let i = 0; i < 3; i++) {
+    const k = t.lastIndexOf(' - ');
+    if (k <= 0 || t.length - k - 3 > 20) break;
+    t = t.slice(0, k).trim();
+  }
+  return t;
+};
 const outletOf = (title) => (title.lastIndexOf(' - ') > 0 ? title.slice(title.lastIndexOf(' - ') + 3).trim() : '');
 const TIER_SCORE = { P: 400, A: 300, B: 120, '-': 0 };
 // 사람이 고를 때 빼던 것들: 사건·수사, 금융사 상품·실적 홍보, 지자체 행사·시설 소식, 연예·스포츠.
@@ -83,6 +92,8 @@ function pick(html) {
 }
 
 // ---- 2) 기사 읽기 ----
+const { resolveOne } = require('../resolve-article-images');
+
 async function readAll(list) {
   let browser;
   try {
@@ -96,10 +107,13 @@ async function readAll(list) {
     a.img = '';
     if (!browser) continue;
     try {
-      const art = await summary.readArticle(browser, a.link);
+      // 이미지 추출 작업에서 검증된 방식(구글 뉴스 SPA 리다이렉트 → 언론사 페이지)을 그대로 쓴다.
+      const art = await resolveOne(browser, a.link);
+      if (art.error) throw new Error(art.error);
       a.desc = art.desc || '';
       a.body = art.body || '';
-      a.img = await summary.usableImage(art.image);
+      const bad = /로고|작은 썸네일/.test(art.note || '');
+      a.img = art.image && art.hotlinkOk && !bad && /^https:/.test(art.image) ? art.image : '';
     } catch (err) {
       log('기사 읽기 실패:', headOf(a.title).slice(0, 40), String(err.message).split('\n')[0]);
     }
