@@ -200,4 +200,4 @@ async function addSummaries(lists, { deadline, concurrency = 4, launch } = {}) {
   return stats;
 }
 
-module.exports = { addSummaries, usableImage, pickSummary, cleanLead, shorten, readArticleInPage };
+module.exports = { addSummaries, usableImage, pickSummary, cleanLead, shorten, readArticleInPage, readArticle };

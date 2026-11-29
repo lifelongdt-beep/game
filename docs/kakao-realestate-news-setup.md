@@ -269,6 +269,8 @@ Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk
 
 ### 자동 실행 일정
 
+> **2026-11-29부터 카드뉴스는 Claude 없이 만든다(토큰 절약, 사용자 요청).** 정기 다이제스트 실행(06:07·18:07 KST 예약, 실제로는 늦게 돌 수 있음)이 `scripts/card-news/auto.js`로 기사를 규칙대로 고르고(등급·매체 수·오늘 발행·검단 우선·AA17·국가 교통계획 필수, 최근 사용·3일 지난 기사·사건/상품 홍보/행사 제외), 기사 첫머리를 그대로 옮겨 표지·이슈·오버레이를 채운 뒤 `build-card.js`·`validate-card.js`로 조립·검사해 `docs/briefing-infographic.html`을 함께 커밋한다. 제목은 기사 제목을 줄로 나눈 것이고 요약은 AI 요약이 아니다. 재부키 인사이트는 `docs/insight-facts.md`에서 주제가 맞고 60일 안에 확인한 항목만 쓰고, 없으면 고정 안내 문구를 쓴다. 손으로 다시 돌리려면 워크플로를 `auto_card: true`로 실행한다. 아래의 Claude 예약 작업(Routine)은 꺼 두었다.
+
 매일 한국시간 오전 7시·오후 7시, 위 절차 전체(재료 데이터 갱신 → 판단·선별 → 페이지 조립 → 검증 → 커밋·배포 → 카카오톡 발송)를 수행하도록 예약돼 있습니다(Claude Code Remote의 Routine 기능, GitHub Actions의 `schedule` 트리거가 아니라 별도 스케줄러라 정시에 더 안정적으로 실행됩니다). 시간을 바꾸거나 끄고 싶으면 Routine 목록에서 이 카드뉴스용 항목을 찾아 수정·삭제하면 됩니다.
 
 기존 자동 다이제스트(06:07/18:07 KST 예약)는 `docs/index.html`·`docs/geomdan.html` 갱신은 그대로 계속하지만, 카카오톡 발송은 이 카드뉴스와 겹치지 않도록 껐습니다(위 9번 문단 참고 — 정기 스케줄 실행은 항상 `skip_kakao_send`가 자동으로 켜짐). 그래서 카카오톡은 이 큐레이션 카드뉴스(오전 7시·오후 7시)만 하루 2번 옵니다. 자동 다이제스트 자체를 끄지 않는 이유는 오픈채팅방에 고정해 둔 `docs/index.html`/`docs/geomdan.html` 링크가 계속 최신 내용을 보여줘야 하기 때문입니다.
