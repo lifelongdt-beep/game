@@ -35,11 +35,23 @@ const summary = require('../news-summary');
 const log = (...a) => console.log('[카드뉴스 자동]', ...a);
 
 // ---- 1) 고르기 ----
-const headOf = (title) => (title.lastIndexOf(' - ') > 0 ? title.slice(0, title.lastIndexOf(' - ')) : title).trim();
+// 구글 뉴스 제목 끝의 " - 매체명"(가끔 두 번 붙음)을 떼어 낸다.
+const headOf = (title) => {
+  let t = String(title || '').trim();
+  for (let i = 0; i < 3; i++) {
+    const k = t.lastIndexOf(' - ');
+    if (k <= 0 || t.length - k - 3 > 20) break;
+    t = t.slice(0, k).trim();
+  }
+  return t;
+};
 const outletOf = (title) => (title.lastIndexOf(' - ') > 0 ? title.slice(title.lastIndexOf(' - ') + 3).trim() : '');
 const TIER_SCORE = { P: 400, A: 300, B: 120, '-': 0 };
 // 사람이 고를 때 빼던 것들: 사건·수사, 금융사 상품·실적 홍보, 지자체 행사·시설 소식, 연예·스포츠.
-const SKIP_RE = /송치|기소|구속|입건|검거|혐의|적발|선고|재판|압수수색|횡령|사기|(?:은행|뱅크|카드|보험|증권|캐피탈|저축은행).{0,20}(?:누적|실적|출시|이벤트|상품|프로모션|돌파|상회|달성)|(?:누적|실적|출시|이벤트|상품|프로모션).{0,20}(?:은행|뱅크)|코인|비트코인|이더리움|가상자산|가상화폐|달러 지킬까|협약|정산금|비위|어린이|목조|축제|캠페인|봉사|기부|후원|교육생|설명회|박람회|간담회|시상|수상|업무협약|MOU|연예|배우|가수|야구|축구|골프/i;
+const SKIP_RE = /송치|기소|구속|입건|검거|혐의|적발|선고|재판|압수수색|횡령|사기|(?:은행|뱅크|카드|보험|증권|캐피탈|저축은행).{0,20}(?:누적|실적|출시|이벤트|상품|프로모션|돌파|상회|달성)|(?:누적|실적|출시|이벤트|상품|프로모션).{0,20}(?:은행|뱅크)|코인|비트코인|이더리움|가상자산|가상화폐|달러 지킬까|협약|정산금|비위|어린이|목조|축제|캠페인|봉사|기부|후원|교육생|설명회|박람회|간담회|시상|수상|업무협약|MOU|연예|배우|가수|야구|축구|골프|불이 나|불나|화재|화상|숨져|숨진|사망|부상|추락|교통사고|실종|워크숍|세미나|포럼|토론회|견본주택|모델하우스|홍보관|어업/i;
+// 교통 계획 기사 중 지자체·의원의 반영 촉구·결의 같은 건의성 기사(검단 근처가 아니면 뺀다).
+const LOBBY_RE = /촉구|결의|건의|사활|염원|유치|요청|보완해야|포함해야|반영해야|서명/;
+const NEAR_RE = /인천|검단|김포|부천|계양|서구|청라|일산|마곡|수도권|GTX|서부권/;
 
 function similar(a, b) {
   const ga = cand.bigrams(headOf(a));
@@ -56,7 +68,12 @@ function pick(html) {
   const scored = [];
   for (const a of all) {
     const tier = tierOf(a.title);
-    const must = GEOMDAN_MUST_RE.test(a.title) || TRANSPORT_PLAN_RE.test(a.title);
+    const head = headOf(a.title);
+    const aa17 = GEOMDAN_MUST_RE.test(a.title);
+    const plan = !aa17 && TRANSPORT_PLAN_RE.test(a.title);
+    // 먼 지역의 반영 촉구·결의 기사는 검단 독자와 관계가 없으니 쓰지 않는다.
+    if (plan && LOBBY_RE.test(head) && !NEAR_RE.test(head)) continue;
+    const must = aa17 || plan;
     const age = cand.daysSince(a.pub);
     if (cand.usedMark(a.title, cards)) continue;
     if (age !== null && age >= cand.STALE_DAYS) continue;
@@ -68,7 +85,16 @@ function pick(html) {
     if (cand.isGeomdanRealEstate(a.title)) score += 250;
     score += Math.min(a.src || 0, 15) * 15;
     if (age === 0) score += 40;
-    scored.push({ ...a, tier, must, score });
+    if (plan && NEAR_RE.test(head)) score += 300;
+    scored.push({ ...a, tier, must, plan, score });
+  }
+  scored.sort((x, y) => y.score - x.score);
+  // 교통 계획 필수 기사는 가장 나은 한 건만 필수로 두고, 나머지는 필수 가산점을 뺀다.
+  let planSeen = false;
+  for (const a of scored) {
+    if (!a.plan) continue;
+    if (planSeen) { a.score -= 2000; a.must = false; }
+    planSeen = true;
   }
   scored.sort((x, y) => y.score - x.score);
   const chosen = [];
@@ -83,6 +109,8 @@ function pick(html) {
 }
 
 // ---- 2) 기사 읽기 ----
+const { resolveOne } = require('../resolve-article-images');
+
 async function readAll(list) {
   let browser;
   try {
@@ -96,10 +124,13 @@ async function readAll(list) {
     a.img = '';
     if (!browser) continue;
     try {
-      const art = await summary.readArticle(browser, a.link);
+      // 이미지 추출 작업에서 검증된 방식(구글 뉴스 SPA 리다이렉트 → 언론사 페이지)을 그대로 쓴다.
+      const art = await resolveOne(browser, a.link);
+      if (art.error) throw new Error(art.error);
       a.desc = art.desc || '';
       a.body = art.body || '';
-      a.img = await summary.usableImage(art.image);
+      const bad = /로고|작은 썸네일/.test(art.note || '');
+      a.img = art.image && art.hotlinkOk && !bad && /^https:/.test(art.image) ? art.image : '';
     } catch (err) {
       log('기사 읽기 실패:', headOf(a.title).slice(0, 40), String(err.message).split('\n')[0]);
     }

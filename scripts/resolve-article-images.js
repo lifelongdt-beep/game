@@ -124,7 +124,9 @@ async function resolveOne(browser, url) {
   }
 }
 
-(async () => {
+module.exports = { resolveOne, improveImage };
+
+if (require.main === module) (async () => {
   const input = process.env.RESOLVE_IMAGE_URLS || '';
   const urls = input
     .split('\n')
