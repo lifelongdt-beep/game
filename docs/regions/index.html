@@ -605,9 +605,9 @@ ul.rec .right{text-align:right;white-space:nowrap}
       var k = r.code + r.dong + r.apt.replace(/\([^)]*\)/g, '').replace(/\s+/g, '');
       if (!best[k]) { best[k] = r; order.push(r); }
     });
-    var top = order.slice(0, 10);
+    var top = order;
     if (top.length) {
-      html += '<h3>단지별 최고 평당가 TOP ' + top.length + '</h3><ol class="rank">' + top.map(function (r, i) {
+      html += '<h3>단지별 최고 평당가 순위 (' + top.length + '곳)</h3><ol class="rank">' + top.map(function (r, i) {
         return '<li><span class="no">' + (i + 1) + '</span><div><div class="name">' + aptButton(r) + '</div><div class="sub">' + esc(dlabel(r)) + ' · ' + Math.floor(r.area) + '㎡ · ' + floorText(r) + ' · ' + esc(r.date) + ' · ' + esc(won(r.amount)) + '</div></div><span class="val">' + manwon(r.ppy) + '</span></li>';
       }).join('') + '</ol>';
     }
