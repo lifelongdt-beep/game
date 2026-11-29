@@ -195,7 +195,10 @@ async function main() {
     });
     // 탑층 표시용 건축물대장 층수(필지마다 한 번 받아 두고 1년 동안 쓴다)
     let bldMissing = 0;
-    await pool(targets, TX_CONCURRENCY, async (r) => {
+    // 검단(인천 서구)처럼 샘플로 보여주는 곳을 먼저 채운다.
+    const first = ['28290'];
+    const ordered = targets.filter((r) => first.includes(r.code)).concat(targets.filter((r) => !first.includes(r.code)));
+    await pool(ordered, TX_CONCURRENCY, async (r) => {
       bldMissing += await history.updateBuildings(r.code, now, Math.min(Date.now() + TX_BUDGET_MS, globalDeadline));
     });
     console.log(`건축물대장: 호출 ${history.calls.b}번, 아직 못 받은 필지 ${bldMissing}곳`);
@@ -204,7 +207,7 @@ async function main() {
       let coordMissing = 0;
       // 좌표제공 API는 동시에 부르면 막혀서 시군구를 하나씩, 하루 최대 JUSO_BUDGET_MS(기본 25분)만 돈다. 남은 곳은 다음 날 이어 받는다.
       const coordDeadline = Math.min(Date.now() + Number(process.env.JUSO_BUDGET_MS || 1500000), globalDeadline);
-      await pool(targets, 1, async (r) => {
+      await pool(ordered, 1, async (r) => {
         coordMissing += await history.updateCoords(r.code, now, coordDeadline);
       });
       console.log(`단지 좌표: 호출 ${history.calls.j}번, 아직 못 받은 필지 ${coordMissing}곳`);
