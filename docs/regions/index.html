@@ -117,6 +117,8 @@ button.link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .fig .grid{stroke:var(--line)}
 .fig .dot{fill:var(--accent);opacity:.28}
 .fig .line{fill:none;stroke:var(--accent);stroke-width:2.5}
+.fig .band{fill:var(--accent);opacity:.12;stroke:none}
+.fig .line.gapline{stroke-width:1.5;stroke-dasharray:4 4;opacity:.6}
 .hist td.est{color:var(--sub);opacity:.7}
 .fig .line.ratio{stroke:#7a5af8;stroke-width:2;stroke-dasharray:5 4}
 .fig .ratiodot{fill:#7a5af8}
@@ -1354,7 +1356,7 @@ ul.rec .right{text-align:right;white-space:nowrap}
       .filter(function (r) { return apt.area === 'all' || areaKey(r.area) === apt.area; });
     var unit = apt.kind === 'wolse' ? '월세' : apt.kind === 'jeonse' ? '전세 보증금' : '거래가';
     var hist = apt.kind === 'trade' ? (index.history || {}).tradeMonths : (index.history || {}).rentMonths;
-    $('aptLegend').textContent = apt.view.length ? '점은 거래 한 건, 선은 달마다 ' + unit + ' 중앙값이에요.' + (apt.area === 'all' && Object.keys(areas).length > 1 ? ' 넓이마다 선 색이 달라요.' : '') + (apt.kind === 'trade' ? ' 빨간 점은 신고가예요.' : '') + (apt.pre.length ? ' 주황 마름모는 분양권·입주권 거래로, 시세 선과 통계에는 넣지 않았어요.' : '') + (hist ? ' 최근 ' + Math.round(hist / 12) + '년 기록이에요.' : '') : '';
+    $('aptLegend').textContent = apt.view.length ? '점은 거래 한 건, 선은 앞뒤 3개월 ' + unit + ' 중앙값, 옅은 띠는 그 3개월의 최저~최고 거래가예요. 점선은 거래가 없던 기간이에요.' + (apt.area === 'all' && Object.keys(areas).length > 1 ? ' 넓이마다 선 색이 달라요.' : '') + (apt.kind === 'trade' ? ' 빨간 점은 신고가예요.' : '') + (apt.pre.length ? ' 주황 마름모는 분양권·입주권 거래로, 시세 선과 통계에는 넣지 않았어요.' : '') + (hist ? ' 최근 ' + Math.round(hist / 12) + '년 기록이에요.' : '') : '';
     $('aptFig').hidden = !apt.view.length && !apt.pre.length;
     renderAptStats(); renderAptList(); drawApt();
   }
@@ -1708,11 +1710,43 @@ ul.rec .right{text-align:right;white-space:nowrap}
     v.slice().sort(function (a, b) { return (a.rec ? 1 : 0) - (b.rec ? 1 : 0); }).forEach(function (r) {
       out += '<circle class="dot' + (r.rec ? ' hot' : '') + '"' + (r.rec ? '' : ' style="fill:' + color(areaKey(r.area)) + '"') + ' cx="' + x(mIdx(r.dt)).toFixed(1) + '" cy="' + y(r.price).toFixed(1) + '" r="3.5"/>';
     });
+    // 달마다 그 달 앞뒤 1개월(3개월)을 묶어 중앙값(추세선)과 최저~최고(띠)를 낸다.
+    // 3개월 안에 거래가 없으면 선을 끊고, 끊긴 구간은 점선으로 잇는다(그 사이 거래가 있었던 것처럼 보이지 않게).
     keys.forEach(function (k) {
       var byM = {};
       v.forEach(function (r) { if (areaKey(r.area) !== k) return; var m = mIdx(r.dt); (byM[m] = byM[m] || []).push(r.price); });
-      var line = Object.keys(byM).map(Number).sort(function (a, b) { return a - b; }).map(function (m, i) { return (i ? 'L' : 'M') + x(m).toFixed(1) + ' ' + y(median(byM[m])).toFixed(1); }).join(' ');
-      out += '<path class="line" style="stroke:' + color(k) + '" d="' + line + '"/>';
+      var ms = Object.keys(byM).map(Number);
+      if (!ms.length) return;
+      ms.sort(function (p, q) { return p - q; });
+      var segs = [], cur = null, last = null;
+      ms.forEach(function (m) {
+        var w = (byM[m - 1] || []).concat(byM[m] || [], byM[m + 1] || []);
+        if (last === null || m - last > 3) { cur = []; segs.push(cur); }
+        cur.push({ m: m, med: median(w), lo: Math.min.apply(null, w), hi: Math.max.apply(null, w) });
+        last = m;
+      });
+      var col = color(k);
+      segs.forEach(function (sg, i) {
+        if (sg.length > 1) {
+          out += '<path class="band" style="fill:' + col + '" d="' + sg.map(function (q, j) { return (j ? 'L' : 'M') + x(q.m).toFixed(1) + ' ' + y(q.hi).toFixed(1); }).join(' ') + ' ' +
+            sg.slice().reverse().map(function (q) { return 'L' + x(q.m).toFixed(1) + ' ' + y(q.lo).toFixed(1); }).join(' ') + ' Z"/>';
+        }
+        // 선은 넘치지 않는 부드러운 곡선(단조 3차 보간)으로 그린다.
+        var pts = sg.map(function (q) { return [x(q.m), y(q.med)]; }), d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+        var n = pts.length, sl = [], tg = [];
+        for (var j = 0; j < n - 1; j++) sl.push((pts[j + 1][1] - pts[j][1]) / ((pts[j + 1][0] - pts[j][0]) || 1));
+        for (j = 0; j < n; j++) {
+          if (j === 0) tg.push(sl[0] || 0); else if (j === n - 1) tg.push(sl[n - 2]);
+          else tg.push(sl[j - 1] * sl[j] <= 0 ? 0 : 2 / (1 / sl[j - 1] + 1 / sl[j]));
+        }
+        for (j = 1; j < n; j++) {
+          var h = (pts[j][0] - pts[j - 1][0]) / 3;
+          d += ' C' + (pts[j - 1][0] + h).toFixed(1) + ' ' + (pts[j - 1][1] + tg[j - 1] * h).toFixed(1) + ' ' + (pts[j][0] - h).toFixed(1) + ' ' + (pts[j][1] - tg[j] * h).toFixed(1) + ' ' + pts[j][0].toFixed(1) + ' ' + pts[j][1].toFixed(1);
+        }
+        if (pts.length === 1) out += '<circle cx="' + pts[0][0].toFixed(1) + '" cy="' + pts[0][1].toFixed(1) + '" r="3" style="fill:' + col + '"/>';
+        else out += '<path class="line" style="stroke:' + col + '" d="' + d + '"/>';
+        if (i) { var pv = segs[i - 1][segs[i - 1].length - 1]; out += '<path class="line gapline" style="stroke:' + col + '" d="M' + x(pv.m).toFixed(1) + ' ' + y(pv.med).toFixed(1) + ' L' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1) + '"/>'; }
+      });
     });
     pre.forEach(function (r) { var cx = x(mIdx(r.dt)), cy = y(r.price); out += '<path class="pre" d="M' + cx.toFixed(1) + ' ' + (cy - 5).toFixed(1) + ' l5 5 l-5 5 l-5 -5 Z"><title>' + r.pre + ' ' + won(r.price) + '</title></path>'; });
     svg.innerHTML = out;
