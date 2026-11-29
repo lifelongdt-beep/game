@@ -60,6 +60,8 @@ dl.info{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));ga
 dl.info div{min-width:0}
 dl.info dt{color:var(--sub);font-size:12px}
 dl.info dd{margin:2px 0 0;font-weight:700;font-size:15px;white-space:nowrap}
+dl.info div.wide{grid-column:1/-1}
+dl.info div.wide dd{white-space:normal;font-size:14px}
 dl.info dd small{display:block;font-weight:400;font-size:12px;color:var(--sub)}
 .stat{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
 .stat div{flex:1 1 0;min-width:120px;background:var(--accent-soft);border-radius:12px;padding:10px 12px}
@@ -1279,30 +1281,50 @@ ul.rec .right{text-align:right;white-space:nowrap}
       apt = { code: code, dong: dong, name: name, region: reg, rec: rec || { t: [], r: [] }, kind: 'trade', area: area || '', limit: 30 };
       $('aptTitle').textContent = name;
       $('aptSub').textContent = regionLabel(reg) + ' ' + dong;
-      renderAptInfo(apt.rec.b);
+      renderAptInfo(apt.rec.b, apt.rec);
       apt.file = file;
       setupVal(); renderFlowCmp();
       show('aptDetail'); renderApt();
     });
   }
   // 단지 정보 칸(건축물대장). 값이 없는 항목은 빼고, 정보가 하나도 없으면 칸을 숨긴다.
-  function renderAptInfo(b) {
+  function renderAptInfo(b, rec) {
     var items = [];
+    var n = function (v) { return Number(v).toLocaleString('ko-KR'); };
     if (b) {
+      if (b.addr) items.push(['도로명 주소', b.addr]);
+      if (b.jibun) items.push(['지번 주소', b.jibun]);
       if (b.apr) {
         var y = Math.floor(b.apr / 10000), m = Math.floor(b.apr / 100) % 100, age = new Date().getFullYear() - y + 1;
         items.push(['준공', y + '.' + String(m).padStart(2, '0'), age + '년 차']);
       }
-      if (b.hh) items.push(['세대수', b.hh.toLocaleString('ko-KR') + '세대']);
+      if (b.hh) items.push(['세대수', n(b.hh) + '세대']);
       if (b.bld) items.push(['동 수', b.bld + '개 동']);
       if (b.top) items.push(['층수', '최고 ' + b.top + '층', b.ug ? '지하 ' + b.ug + '층' : '']);
-      if (b.park) items.push(['주차', b.park.toLocaleString('ko-KR') + '대', b.hh ? '세대당 ' + (b.park / b.hh).toFixed(2) + '대' : '']);
+      if (b.park) items.push(['주차', n(b.park) + '대', b.hh ? '세대당 ' + (b.park / b.hh).toFixed(2) + '대' : '']);
       if (b.far) items.push(['용적률', b.far + '%']);
       if (b.bcr) items.push(['건폐율', b.bcr + '%']);
-      if (b.elv) items.push(['승강기', b.elv + '대']);
+      if (b.elv) items.push(['승강기', b.elv + '대', b.bld ? '동당 ' + (b.elv / b.bld).toFixed(1) + '대' : '']);
+      if (b.plat) items.push(['대지면적', n(b.plat) + '㎡', '약 ' + n(Math.round(b.plat / 3.3058)) + '평']);
+      if (b.tot) items.push(['연면적', n(b.tot) + '㎡', '약 ' + n(Math.round(b.tot / 3.3058)) + '평']);
+      if (b.strct) items.push(['구조', b.strct]);
     }
-    $('aptInfo').innerHTML = items.map(function (x) { return '<div><dt>' + x[0] + '</dt><dd>' + esc(x[1]) + (x[2] ? '<small>' + esc(x[2]) + '</small>' : '') + '</dd></div>'; }).join('');
+    // 실거래 기록에서 알 수 있는 것(건축물대장이 아직 없어도 보여준다).
+    var t = (rec && rec.t) || [], r = (rec && rec.r) || [];
+    var areas = {}, bds = {}, maxF = 0;
+    t.forEach(function (x) { areas[Math.floor(x[1])] = 1; if (x[4]) bds[x[4]] = 1; maxF = Math.max(maxF, Number(x[3]) || 0); });
+    r.forEach(function (x) { areas[Math.floor(x[1])] = 1; maxF = Math.max(maxF, Number(x[4]) || 0); });
+    var al = Object.keys(areas).map(Number).sort(function (p, q) { return p - q; });
+    if (al.length) items.push(['거래된 넓이', al.map(function (a) { return a + '㎡'; }).join(' · '), '전용면적 기준']);
+    if (!(b && b.bld) && Object.keys(bds).length) items.push(['거래된 동', Object.keys(bds).sort(function (p, q) { return parseInt(p, 10) - parseInt(q, 10); }).join(', ')]);
+    if (!(b && b.top) && maxF) items.push(['층수', '최고 ' + maxF + '층 이상', '거래 기록 기준']);
+    var trades = t.length, jeon = r.filter(function (x) { return !x[3]; }).length, wol = r.length - jeon;
+    if (trades || r.length) items.push(['거래 기록', '매매 ' + trades + ' · 전세 ' + jeon + ' · 월세 ' + wol + '건', '최근 3년·2년']);
+    if (rec && rec.p) items.push(['위치', rec.p[0].toFixed(5) + ', ' + rec.p[1].toFixed(5)]);
+    $('aptInfo').innerHTML = items.map(function (x) { return '<div' + (String(x[1]).length > 12 ? ' class="wide"' : '') + '><dt>' + x[0] + '</dt><dd>' + esc(x[1]) + (x[2] ? '<small>' + esc(x[2]) + '</small>' : '') + '</dd></div>'; }).join('');
     $('aptInfoCard').hidden = !items.length;
+    var note = $('aptInfoCard').querySelector('.note');
+    if (note) note.textContent = b ? '건축물대장과 실거래 기록 기준이에요.' : '실거래 기록 기준이에요. 건축물대장(준공·세대수·주차 등)은 받아 오는 중이라 며칠 안에 채워져요.';
   }
   // 한 줄 = { dt: 계약 YYYYMMDD, area, price(그래프 값), dep, rent, floor, ct }
   function aptRows(kind) {

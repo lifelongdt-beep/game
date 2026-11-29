@@ -236,11 +236,12 @@ const parking = (it) => ['indrAutoUtcnt', 'oudrAutoUtcnt', 'indrMechUtcnt', 'oud
 const ratio = (v) => Math.round(Number(v || 0) * 10) / 10 || 0;
 
 // 필지 하나: 동별 지상 층수(탑층 표시)와 단지 정보.
-// info = { apr: 사용승인일 YYYYMMDD, hh: 세대수, bld: 주거동 수, park: 주차 대수, far: 용적률 %, bcr: 건폐율 %, top: 최고층, ug: 지하층, elv: 승강기 }
+// info = { apr: 사용승인일 YYYYMMDD, hh: 세대수, bld: 주거동 수, park: 주차 대수, far: 용적률 %, bcr: 건폐율 %, top: 최고층, ug: 지하층, elv: 승강기,
+//          addr: 도로명주소, jibun: 지번주소, plat: 대지면적 ㎡, tot: 연면적 ㎡, strct: 주구조 }
 // 단지 합계는 총괄표제부(getBrRecapTitleInfo)를 먼저 쓰고, 없으면(동이 하나뿐인 필지 등) 동별 표제부를 더해 만든다.
 async function fetchBldLot(lot, deadline) {
   const dongs = {};
-  const sum = { apr: 0, hh: 0, bld: 0, park: 0, far: 0, bcr: 0, top: 0, ug: 0, elv: 0 };
+  const sum = { apr: 0, hh: 0, bld: 0, park: 0, far: 0, bcr: 0, top: 0, ug: 0, elv: 0, addr: '', jibun: '', plat: 0, tot: 0, strct: '' };
   let road = null; // 좌표제공 API용 도로명 코드: { adm: 법정동코드 10자리, rn: 도로명코드 12자리, ug: 지하 0/1, mn: 건물 본번, sn: 부번 }
   for (const it of await bldItems('getBrTitleInfo', lot, deadline)) {
     const rn = xmlTag(it, 'naRoadCd');
@@ -249,6 +250,9 @@ async function fetchBldLot(lot, deadline) {
     }
     const floors = num0(xmlTag(it, 'grndFlrCnt'));
     sum.park += parking(it);
+    if (!sum.addr) sum.addr = xmlTag(it, 'newPlatPlc').trim();
+    if (!sum.jibun) sum.jibun = xmlTag(it, 'platPlc').trim();
+    if (!sum.plat) sum.plat = Math.round(Number(xmlTag(it, 'platArea') || 0));
     if (!sum.far) sum.far = ratio(xmlTag(it, 'vlRat'));
     if (!sum.bcr) sum.bcr = ratio(xmlTag(it, 'bcRat'));
     // 아파트 단지 필지에는 상가·관리동도 함께 있어 층수·세대수는 주거용 동만 센다.
@@ -256,6 +260,8 @@ async function fetchBldLot(lot, deadline) {
     const name = normDong(xmlTag(it, 'dongNm')) || '-';
     dongs[name] = Math.max(dongs[name] || 0, floors);
     sum.bld++;
+    sum.tot += Number(xmlTag(it, 'totArea') || 0);
+    if (!sum.strct) sum.strct = xmlTag(it, 'strctCdNm').trim();
     sum.hh += num0(xmlTag(it, 'hhldCnt'));
     sum.top = Math.max(sum.top, floors);
     sum.ug = Math.max(sum.ug, num0(xmlTag(it, 'ugrndFlrCnt')));
@@ -300,7 +306,13 @@ async function fetchBldLot(lot, deadline) {
     sum.far = ratio(xmlTag(r, 'vlRat')) || sum.far;
     sum.bcr = ratio(xmlTag(r, 'bcRat')) || sum.bcr;
     sum.apr = num0(xmlTag(r, 'useAprDay')) || sum.apr;
+    sum.plat = Math.round(Number(xmlTag(r, 'platArea') || 0)) || sum.plat;
+    sum.tot = Number(xmlTag(r, 'totArea') || 0) || sum.tot;
+    sum.addr = xmlTag(r, 'newPlatPlc').trim() || sum.addr;
+    sum.jibun = xmlTag(r, 'platPlc').trim() || sum.jibun;
   }
+  sum.tot = Math.round(sum.tot);
+  for (const k of ['addr', 'jibun', 'plat', 'tot', 'strct']) if (!sum[k]) delete sum[k];
   return { dongs, info: sum, road, pil };
 }
 
@@ -314,19 +326,28 @@ async function updateBuildings(code, now, deadline) {
   }
   const old = Date.now() - BLD_MAX_AGE_DAYS * 86400000;
   let missing = 0;
+  // 먼저 아직 없는 필지를 받고, 호출이 남으면 주소·면적이 없는 예전 기록을 다시 받는다(단지 정보 칸을 채우려고).
+  const need = [], upgrade = [];
   for (const lot of lots) {
     const cur = readBld(lot);
     // 도로명 코드(road)가 없는 예전 기록은 좌표를 받으려고 한 번 다시 받는다(JUSO_KEY가 있을 때만).
     // 필로티 정보(pil)가 없는 예전 기록도 한 번 다시 받는다.
-    if (cur && 'info' in cur && 'pil' in cur && (!JUSO_KEY || 'road' in cur) && Date.parse(cur.at) > old) continue;
+    if (cur && 'info' in cur && 'pil' in cur && (!JUSO_KEY || 'road' in cur) && Date.parse(cur.at) > old) {
+      if (cur.info && !('addr' in cur.info) && !cur.v2) upgrade.push(lot);
+      continue;
+    }
+    need.push(lot);
+  }
+  for (const lot of need.concat(upgrade)) {
+    const isUpgrade = upgrade.includes(lot);
     if (Date.now() >= deadline || calls.b >= BLD_CALL_LIMIT) {
-      missing++;
+      if (!isUpgrade) missing++;
       continue;
     }
     try {
       const got = await fetchBldLot(lot, deadline);
       fs.mkdirSync(path.dirname(bldPath(lot)), { recursive: true });
-      fs.writeFileSync(bldPath(lot), JSON.stringify({ at: new Date().toISOString(), ...got }));
+      fs.writeFileSync(bldPath(lot), JSON.stringify({ at: new Date().toISOString(), v2: 1, ...got }));
     } catch (err) {
       console.error(`[${code}] ${err.message}`);
       missing++;
