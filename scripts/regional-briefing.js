@@ -202,8 +202,10 @@ async function main() {
     // 지도 단지 점: 건축물대장 도로명 코드로 좌표제공 API(JUSO_KEY)에서 좌표를 받는다(필지마다 한 번).
     if (history.JUSO_KEY) {
       let coordMissing = 0;
-      await pool(targets, TX_CONCURRENCY, async (r) => {
-        coordMissing += await history.updateCoords(r.code, now, Math.min(Date.now() + TX_BUDGET_MS, globalDeadline));
+      // 좌표제공 API는 동시에 부르면 막혀서 시군구를 하나씩, 하루 최대 JUSO_BUDGET_MS(기본 25분)만 돈다. 남은 곳은 다음 날 이어 받는다.
+      const coordDeadline = Math.min(Date.now() + Number(process.env.JUSO_BUDGET_MS || 1500000), globalDeadline);
+      await pool(targets, 1, async (r) => {
+        coordMissing += await history.updateCoords(r.code, now, coordDeadline);
       });
       console.log(`단지 좌표: 호출 ${history.calls.j}번, 아직 못 받은 필지 ${coordMissing}곳`);
     } else console.log('JUSO_KEY가 없어 단지 좌표는 받지 않습니다.');

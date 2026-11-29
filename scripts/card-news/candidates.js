@@ -226,4 +226,6 @@ function main() {
   }
 }
 
-main();
+// auto.js(스크립트만으로 카드뉴스 만들기)가 같은 규칙을 쓰도록 함수도 내보낸다.
+if (require.main === module) main();
+module.exports = { parseSection, daysSince, recentCards, usedMark, bigrams, isGeomdanRealEstate, STALE_DAYS };
