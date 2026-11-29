@@ -361,7 +361,24 @@ function utmkToWgs84(x, y) {
   return [(lat * 180) / Math.PI, (lon * 180) / Math.PI];
 }
 let jusoFails = 0;
+// 좌표제공 API는 짧은 시간에 많이 부르면 E0007(다량 요청)로 막는다. 한 번에 하나씩, 호출 사이를 띄우고 E0007이면 쉬었다 다시 부른다.
+const JUSO_GAP_MS = Number(process.env.JUSO_GAP_MS || 250);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let jusoLast = 0;
 async function fetchCoord(road, deadline) {
+  for (let attempt = 0; ; attempt++) {
+    const wait = jusoLast + JUSO_GAP_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    jusoLast = Date.now();
+    try {
+      return await fetchCoordOnce(road, deadline);
+    } catch (err) {
+      if (!/E0007/.test(err.message) || attempt >= 4 || Date.now() + 20000 > deadline) throw err;
+      await sleep(5000 * (attempt + 1));
+    }
+  }
+}
+async function fetchCoordOnce(road, deadline) {
   calls.j++;
   const q = new URLSearchParams({ confmKey: JUSO_KEY, admCd: road.adm, rnMgtSn: road.rn, udrtYn: String(road.ug), buldMnnm: String(road.mn), buldSlno: String(road.sn), resultType: 'json' });
   const res = await fetchWithRetry(`${JUSO_COORD_URL}?${q}`, 3, deadline);
