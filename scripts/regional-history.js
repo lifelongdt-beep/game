@@ -34,8 +34,11 @@ const BLD_MAX_AGE_DAYS = Number(process.env.BLD_MAX_AGE_DAYS || 365); // 층수�
 const JUSO_KEY = process.env.JUSO_KEY || '';
 const JUSO_COORD_URL = 'https://business.juso.go.kr/addrlink/addrCoordApi.do';
 const JUSO_CALL_LIMIT = Number(process.env.JUSO_CALL_LIMIT || 5000);
-const BLD_ENDPOINTS = ['https://apis.data.go.kr/1613000/BldRgstHubService', 'https://apis.data.go.kr/1613000/BldRgstService_v2'];
-let bldEndpoint = 0;
+// 예전 BldRgstService_v2는 폐기됐다("해당 오픈API 서비스가 없거나 폐기됨"). 건축HUB 주소만 쓴다.
+const BLD_ENDPOINT = 'https://apis.data.go.kr/1613000/BldRgstHubService';
+// 건축물대장이 연달아 실패하면(키 미승인·서비스 장애 등) 이번 실행에서는 더 부르지 않는다.
+const BLD_MAX_FAILS = 5;
+let bldFails = 0;
 
 const RENT_ENDPOINTS = [
   'https://apis.data.go.kr/1613000/RTMSDataSvcAptRent/getRTMSDataSvcAptRent',
@@ -202,22 +205,13 @@ async function bldItems(op, lot, deadline, rows = 100, maxPages = 5) {
   const out = [];
   out.complete = false;
   for (let page = 1; page <= maxPages; page++) {
-    let xml;
-    for (;;) {
-      calls.b++;
-      const url = `${BLD_ENDPOINTS[bldEndpoint]}/${op}?serviceKey=${BLD_KEY}&sigunguCd=${cd.slice(0, 5)}&bjdongCd=${cd.slice(5)}&platGbCd=0&bun=${bun}&ji=${ji}&numOfRows=${rows}&pageNo=${page}`;
-      const res = await fetchWithRetry(url, 5, deadline);
-      const text = await res.text();
-      const rc = xmlTag(text, 'resultCode');
-      if (res.ok && !text.includes('<cmmMsgHeader>') && (!rc || ['00', '000'].includes(rc))) {
-        xml = text;
-        break;
-      }
-      const msg = xmlTag(text, 'returnAuthMsg') || xmlTag(text, 'errMsg') || xmlTag(text, 'resultMsg') || `HTTP ${res.status}`;
-      if (bldEndpoint + 1 < BLD_ENDPOINTS.length) {
-        bldEndpoint++;
-        continue;
-      }
+    calls.b++;
+    const url = `${BLD_ENDPOINT}/${op}?serviceKey=${BLD_KEY}&sigunguCd=${cd.slice(0, 5)}&bjdongCd=${cd.slice(5)}&platGbCd=0&bun=${bun}&ji=${ji}&numOfRows=${rows}&pageNo=${page}`;
+    const res = await fetchWithRetry(url, 5, deadline);
+    const xml = await res.text();
+    const rc = xmlTag(xml, 'resultCode');
+    if (!res.ok || xml.includes('<cmmMsgHeader>') || (rc && !['00', '000'].includes(rc))) {
+      const msg = xmlTag(xml, 'returnAuthMsg') || xmlTag(xml, 'errMsg') || xmlTag(xml, 'resultMsg') || `HTTP ${res.status}`;
       throw new Error(`건축물대장 API 오류(${op} ${lot}): ${msg}`);
     }
     const got = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
@@ -340,7 +334,7 @@ async function updateBuildings(code, now, deadline) {
   }
   for (const lot of need.concat(upgrade)) {
     const isUpgrade = upgrade.includes(lot);
-    if (Date.now() >= deadline || calls.b >= BLD_CALL_LIMIT) {
+    if (Date.now() >= deadline || calls.b >= BLD_CALL_LIMIT || bldFails >= BLD_MAX_FAILS) {
       if (!isUpgrade) missing++;
       continue;
     }
@@ -348,8 +342,11 @@ async function updateBuildings(code, now, deadline) {
       const got = await fetchBldLot(lot, deadline);
       fs.mkdirSync(path.dirname(bldPath(lot)), { recursive: true });
       fs.writeFileSync(bldPath(lot), JSON.stringify({ at: new Date().toISOString(), v2: 1, ...got }));
+      bldFails = 0;
     } catch (err) {
-      console.error(`[${code}] ${err.message}`);
+      bldFails++;
+      const stop = bldFails === BLD_MAX_FAILS ? ' — 건축물대장 API가 연달아 실패해 이번 실행에서는 건너뜁니다(BLD_SERVICE_KEY의 건축HUB 활용신청 확인).' : '';
+      if (bldFails <= BLD_MAX_FAILS) console.error(`[${code}] ${err.message}${stop}`);
       missing++;
     }
   }

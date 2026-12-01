@@ -64,6 +64,8 @@ jobs:
         env:
           DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
           BLD_SERVICE_KEY: ${{ secrets.BLD_SERVICE_KEY }}
+          # 건축HUB 개발계정은 기능별 하루 10,000건 한도라 하루 두 번 돌아도 넘지 않게 둔다.
+          BLD_CALL_LIMIT: '3000'
           BUNYANGGUAN: ${{ secrets.BUNYANGGUAN }}
           JUSO_KEY: ${{ secrets.JUSO_KEY }}
           REGION_CODES: ${{ github.event.inputs.region_codes }}
