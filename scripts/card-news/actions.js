@@ -41,17 +41,8 @@ function readLinks(file) {
 }
 
 function checkInputs(ref, inputs) {
-  if (inputs.resolve_image_urls && inputs.skip_kakao_send !== 'true') {
-    die('resolve_image_urls에는 skip_kakao_send=true를 반드시 함께 넣어야 합니다(안 그러면 옛 방식 텍스트 다이제스트가 그대로 발송됩니다).');
-  }
   if (inputs.resolve_image_urls && inputs.resolve_image_urls.split('\n').length > 10) {
     die('resolve_image_urls는 한 번에 10건 이하로 넣으세요(결과 주석이 스텝당 10개로 제한됩니다).');
-  }
-  if (inputs.send_briefing_images === 'true') {
-    if (inputs.skip_kakao_send !== 'true') die('send_briefing_images=true에는 skip_kakao_send=true도 함께 넣어야 합니다.');
-    if (inputs.notify_message) die('notify_message는 비워야 합니다(채우면 링크만 담은 별도 문자 메시지가 먼저 나갑니다).');
-    if (inputs.resolve_image_urls) die('발송 단계에는 resolve_image_urls를 넣지 마세요.');
-    if (ref !== 'main') die('send_briefing_images는 Pages가 서빙하는 main에서 실행해야 합니다(ref=main).');
   }
 }
 

@@ -1,67 +1,12 @@
-# 아침 부동산 뉴스 카카오톡 알림 설정 가이드
+# 아침 부동산 뉴스·카드뉴스 자동화 설정 가이드
 
-매일 아침 부동산 관련 뉴스를 자동으로 모아 카카오톡 "나에게 보내기"로 전송하는 GitHub Actions 자동화입니다.
+매일 부동산 뉴스·검단신도시 뉴스·검단신도시 실거래가를 모아 웹 페이지(`docs/index.html`, `docs/geomdan.html`)와 카드뉴스(`docs/briefing-infographic.html`)를 갱신하는 GitHub Actions 자동화입니다.
 
 - 워크플로: [`.github/workflows/morning-realestate-kakao.yml`](../.github/workflows/morning-realestate-kakao.yml)
 - 스크립트: [`scripts/kakao-realestate-news.js`](../scripts/kakao-realestate-news.js)
 - 이 저장소의 학습 게임 콘텐츠와는 무관한 개인용 자동화이며, 독립적으로 동작합니다.
 
-카카오톡으로 메시지를 보내려면 카카오 계정 로그인 동의가 필요해서, **아래 1단계는 반드시 본인이 브라우저에서 직접 진행**해야 합니다. 이 부분만 완료하면 나머지는 자동으로 매일 실행됩니다.
-
-## 1. 카카오 개발자 앱 생성 및 토큰 발급 (최초 1회, 직접 진행)
-
-1. [카카오 개발자 사이트](https://developers.kakao.com)에 접속해 카카오 계정으로 로그인합니다.
-2. **내 애플리케이션 → 애플리케이션 추가하기**로 앱을 만듭니다. (앱 이름 예: `부동산 뉴스 알림`)
-3. 생성된 앱 → **제품 설정 → 카카오 로그인**에서 활성화를 `ON`으로 변경합니다.
-4. 같은 화면의 **Redirect URI**에 아무 값이나 하나 등록합니다. 실제로 그 주소에 서버가 떠 있을 필요는 없고, 다음 단계에서 인가 코드를 복사하는 용도로만 씁니다.
-   - 예: `https://localhost:3000`
-5. **카카오 로그인 → 동의항목**에서 `카카오톡 메시지 전송` 항목을 확인 상태(필수 동의 또는 선택 동의)로 설정합니다.
-   - "나에게 보내기" 용도는 별도 비즈니스 심사 없이 앱 관리자 본인 계정으로 바로 사용할 수 있습니다. (다른 사람에게 보내거나 정식 서비스로 배포하려면 카카오의 별도 심사가 필요하지만, 이 자동화는 본인에게만 보내므로 해당 없습니다.)
-6. **앱 설정 → 앱 키**에서 `REST API 키` 값을 복사해 둡니다. → 이후 `KAKAO_REST_API_KEY`로 사용합니다.
-7. **카카오 로그인 → 보안**에서 `Client Secret`을 발급/활성화했다면 그 값도 복사해 둡니다. → `KAKAO_CLIENT_SECRET` (활성화하지 않았다면 이 값은 필요 없습니다.)
-8. 아래 주소의 `{REST_API_KEY}`와 `{REDIRECT_URI}`를 본인 값으로 바꾼 뒤, 브라우저 주소창에 붙여넣어 이동합니다.
-
-   ```
-   https://kauth.kakao.com/oauth/authorize?client_id={REST_API_KEY}&redirect_uri={REDIRECT_URI}&response_type=code&scope=talk_message
-   ```
-
-9. 카카오 로그인 후 동의 화면에서 동의하면 등록해둔 Redirect URI로 이동합니다. "사이트에 연결할 수 없음" 같은 오류 페이지가 떠도 정상입니다 — 주소창에 남아있는 `?code=` 뒤의 문자열을 복사합니다.
-10. 터미널(맥/리눅스 터미널, 윈도우는 WSL이나 Git Bash)에서 아래 명령을 본인 값으로 바꿔 실행합니다. (`client_secret`을 발급하지 않았다면 해당 줄은 빼고 실행)
-
-    ```bash
-    curl -s -X POST https://kauth.kakao.com/oauth/token \
-      -H "Content-Type: application/x-www-form-urlencoded" \
-      -d "grant_type=authorization_code" \
-      -d "client_id={REST_API_KEY}" \
-      -d "redirect_uri={REDIRECT_URI}" \
-      -d "code={복사한 인가 코드}" \
-      -d "client_secret={CLIENT_SECRET}"
-    ```
-
-11. 응답 JSON에서 `refresh_token` 값을 복사해 둡니다. (`access_token`은 몇 시간 뒤 만료되므로 따로 저장할 필요가 없습니다 — 자동화가 매번 `refresh_token`으로 새 `access_token`을 발급받습니다.)
-
-## 2. GitHub 저장소에 Secrets 등록
-
-저장소 **Settings → Secrets and variables → Actions → New repository secret**에서 아래를 등록합니다.
-
-| Secret 이름 | 값 | 필수 여부 |
-| --- | --- | --- |
-| `KAKAO_REST_API_KEY` | 1-6단계에서 복사한 REST API 키 | 필수 |
-| `KAKAO_REFRESH_TOKEN` | 1-11단계에서 복사한 refresh_token | 필수 |
-| `KAKAO_CLIENT_SECRET` | 1-7단계 Client Secret (발급했다면) | 발급한 경우만 |
-| `GH_PAT` | 아래 "3. 토큰 자동 갱신" 참고 | 선택 |
-| `DATA_GO_KR_SERVICE_KEY` | 아래 "7. 검단신도시 아파트 실거래가 연동" 참고 | 선택 (없으면 실거래가 섹션만 건너뜀) |
-
-## 3. 토큰 자동 갱신 (선택, 권장)
-
-카카오 `refresh_token`은 정책상 유효기간(기본 약 60일)이 얼마 남지 않으면 갱신 시 새 값으로 재발급됩니다. 워크플로는 새 `refresh_token`을 받으면 자동으로 저장소 Secret을 덮어쓰려고 시도하는데, 여기에는 저장소 Secret을 쓸 수 있는 권한이 필요합니다 (기본 `GITHUB_TOKEN`에는 이 권한이 없습니다).
-
-- **자동 갱신을 원하면**: GitHub에서 `repo` 권한(또는 이 저장소에 대한 Secrets 쓰기 권한을 포함한 fine-grained 권한)을 가진 [Personal Access Token](https://github.com/settings/tokens)을 발급해 `GH_PAT`라는 이름의 Secret으로 등록하세요.
-- **등록하지 않으면**: 자동 갱신은 건너뛰고 Actions 로그에 경고만 남습니다. 이 경우 약 2개월에 한 번씩 1단계의 8~11번을 반복해 `KAKAO_REFRESH_TOKEN`을 수동으로 갱신해야 합니다. (갱신을 잊고 있다가 만료되면 알림이 조용히 멈추니, Actions 탭을 가끔 확인해주세요.)
-
-## 4. 동작 확인
-
-Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk → Run workflow** 로 수동 실행해 카카오톡으로 메시지가 오는지 확인하세요. 예약된 스케줄을 기다리지 않고 언제든 이 방법으로 즉시 테스트할 수 있습니다.
+> **2026-12-01: 카카오톡 발송 기능을 코드에서 제거했습니다(사용자 요청).** 카카오 앱·토큰·`KAKAO_*` 시크릿 설정, 메시지 전송, 카드 이미지 캡처·전송(`send_briefing_images`), 토큰 자동 갱신, `notify_message` 입력을 모두 없앴습니다. 이 문서의 옛 설명 중 카카오톡 발송에 관한 부분(옛 1~4번, 8번, 11번)도 함께 삭제했습니다. 파일 이름에 `kakao`가 남은 것은 다른 스크립트·문서·외부 호출이 그 이름을 쓰고 있어서입니다. `skip_kakao_send` 입력은 아무 효과가 없지만, 외부 스케줄러 등 예전 호출이 입력 오류로 실패하지 않도록 남겨 두었습니다. 저장소 Secrets의 `KAKAO_REST_API_KEY`·`KAKAO_REFRESH_TOKEN`·`KAKAO_CLIENT_SECRET`·`GH_PAT`는 이제 쓰이지 않으니 GitHub 설정에서 지우셔도 됩니다.
 
 ## 5. 커스터마이징
 
@@ -167,20 +112,6 @@ Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk
 - **실거래가 조회 예산과 임시 데이터**: data.go.kr 조회에는 `GEOMDAN_TRANSACTION_FALLBACK_BUDGET_MS`(기본 30초) 예산만 줍니다. 이 시간 안에 끝나지 않으면(API 키 문제로 즉시 실패하는 경우든, 응답이 느려 시간을 넘기는 경우든) 그 자리에서 조회를 포기하고, 가장 최근에 성공했던 조회 결과를 `docs/geomdan-transactions-cache.json`에서 불러와 "임시 데이터"라는 안내 문구와 함께 대신 보여줍니다(실거래가 목록 위 노란 안내 박스). 이건 그 실행 한정 응급 처치이고, 다음 실행이 API에 정상적으로 접근되면 그때 새로 받아온 데이터로 캐시와 페이지가 자동으로 교체됩니다. 대체할 캐시조차 없으면(예: 캐시 파일을 처음 만들기 전) 예전처럼 실거래가 섹션만 빈 채로 나머지는 정상 진행됩니다. 키 자체가 문제라면 재시도로 해결되지 않으니 7-1의 키 발급 상태를 먼저 확인하세요. `docs/geomdan-transactions-cache.json`은 다른 두 페이지처럼 워크플로가 매번 커밋하므로 직접 수정하지 마세요.
 - **`LAWD_CD=28290`(검단구)인 이유**: 2026년 7월 1일 인천시 행정구역 개편(법률 제20161호)으로 검단신도시 일대가 기존 서구에서 분리되어 별도 자치구 "검단구"가 됐습니다. 예전 서구 코드(`28260`)는 더 이상 이 지역 실거래를 포함하지 않습니다. 나중에 이 지역이 또 개편되어 실거래가가 갑자기 0건으로 보인다면, 가장 먼저 지역코드가 바뀌지 않았는지 의심해보세요.
 
-## 8. 수동으로 카카오톡 알림 보내기 (선택)
-
-평소 뉴스/실거래가 자동 발송과 별개로, 저장소 관리자가 임의의 문구를 즉시 카카오톡으로 보내고 싶을 때(예: 설정 변경 점검 결과 알림) 쓰는 기능입니다.
-
-저장소 **Actions → Morning Real Estate News to KakaoTalk → Run workflow**에서 `notify_message` 입력란에 보내고 싶은 문구를 채우고 실행하면, 그 실행에서는 평소의 뉴스 수집·`docs/index.html`·`docs/geomdan.html` 갱신을 전부 건너뛰고 입력한 문구만 카카오톡으로 즉시 전송합니다. 입력란을 비워두고 실행하면 평소와 동일하게 동작합니다.
-
-## 9. skip_kakao_send로 자동 발송만 건너뛰기 (선택)
-
-10번 문단에서 설명하는 큐레이션 브리핑을 만들 때, 그 재료가 되는 오늘자 뉴스·실거래가 데이터를 새로 받아와야 합니다. 그런데 평소처럼 워크플로를 실행하면 `docs/index.html`·`docs/geomdan.html` 갱신과 함께 카카오톡 자동 다이제스트도 같이 나가버려서, 잠시 뒤 큐레이션 브리핑까지 보내면 같은 날 비슷한 내용의 카카오톡 메시지가 두 번 겹치게 됩니다.
-
-`skip_kakao_send` 입력을 `true`로 두고 워크플로를 실행하면 뉴스·실거래가 수집과 `docs/index.html`·`docs/geomdan.html`·실거래가 캐시 갱신은 평소대로 하되, 카카오톡 자동 다이제스트 발송만 건너뜁니다. 큐레이션 브리핑을 새로 만들기 직전에 이 옵션으로 한 번 실행해서 재료 데이터만 최신으로 만들어두는 용도입니다.
-
-10번 문단의 큐레이션 브리핑이 하루 두 번(오전 7시·오후 7시) 자동으로 도는 지금은, 정기 스케줄(`schedule`)로 실행되는 경우 `workflow_dispatch` 입력 없이도 항상 이 옵션이 자동으로 켜진 것처럼 동작합니다(카카오톡 자동 다이제스트는 항상 건너뛰고 페이지 갱신만 함). 수동으로 **Run workflow**를 눌러 실행할 때는 예전처럼 `skip_kakao_send` 입력값을 그대로 따릅니다(비워두면 평소대로 카카오톡도 발송).
-
 ## 10. 사람이 직접 고르는 큐레이션 카드뉴스 — 재부키 부동산 분석 (docs/briefing-infographic.html)
 
 `docs/index.html`·`docs/geomdan.html`(자동 다이제스트)은 `when:1d` 필터를 통과한 뉴스 후보를 전부 그대로 나열합니다. 개수는 많지만 판단 없이 나열만 하는 방식이라, 관련 없는 기사(예: "거래량" 키워드로 걸린 암호화폐 시세 기사)나 홍보성 기사가 섞여 들어올 수 있고, 어떤 기사가 실제로 부동산 흐름을 이해하는 데 도움이 되는지는 걸러주지 않습니다.
@@ -205,7 +136,7 @@ Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk
 
 ### 갱신 절차
 
-1. **재료 데이터 새로 받기**: `morning-realestate-kakao.yml`을 `skip_kakao_send: true`로 실행합니다. 완료될 때까지 기다립니다(보통 1분 이내, 실거래가 API가 느리면 최대 예산 30초+α 더 걸릴 수 있음).
+1. **재료 데이터 새로 받기**: `morning-realestate-kakao.yml`을 실행합니다. 완료될 때까지 기다립니다(보통 1분 이내, 실거래가 API가 느리면 최대 예산 30초+α 더 걸릴 수 있음).
 2. **후보 읽기**: 갱신된 `docs/index.html`을 읽어 일반 부동산 뉴스 후보(보통 최대 20건)와 검단신도시 뉴스 후보(있으면 최대 20건, 없는 날도 있음)를 확인합니다.
 3. **판단·선별**: 표지(슬라이드1)용 헤드라인 이슈 1건, 좌우분할(슬라이드2)용 핵심 이슈 4건, 오버레이(슬라이드3)용 시장 경고·트렌드 1건을 고릅니다. 광고성·얕은 재탕 기사는 제외하고, 검단신도시 직접 언급 기사가 있으면 우선 반영합니다(부동산 시장 얘기가 아니어도 검단 관련이면 후보로 고려 — `GEOMDAN_QUERY`가 검단 언급 기사는 분야 상관없이 다 잡도록 넓혀져 있습니다). 검단신도시 뉴스가 없는 날은 억지로 채우지 말고 기존에 검단 관련 이슈가 없었다는 사실 자체를 반영해 다른 후보로 채웁니다. "인접지역" 딱지가 붙은 기사(예: 7호선 청라 연장)를 쓸 때는 그 지역이 아직 검단까지 연결되지 않았다는 사실을 왜곡하지 않도록 주의합니다.
 4. **이미지 추출**: 고른 6건(표지 1 + 좌우분할 4 + 오버레이 1)의 구글 뉴스 링크를 `morning-realestate-kakao.yml`의 `resolve_image_urls` 입력(줄바꿈 구분)에 담아 실행합니다. 이때 `skip_kakao_send: true`도 반드시 같이 넣습니다 — 둘 중 하나만 빼먹으면 옛날 방식 자동 텍스트 다이제스트가 그대로 발송돼버립니다(실제로 이 실수로 잘못된 메시지가 나간 적이 있습니다). 실행 로그에서 `RESOLVED {...}` 줄을 읽어 각 기사의 `image`와 `hotlinkOk`를 확인합니다. `hotlinkOk`가 `true`여도 이미지가 사이트 공용 로고·아이콘(예: `images/common/사이트명.png` 같은 경로)이면 실제 기사 사진이 아니므로 다른 후보로 교체합니다. `hotlinkOk`가 `false`이거나 이미지가 없어도 마찬가지로 다른 후보로 교체하거나(선호), 부득이하면 사진 없이 텍스트만으로 구성합니다.
@@ -214,17 +145,7 @@ Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk
 7. **페이지 조립**: `docs/briefing-infographic.html`을 열어 슬라이드 1·2·3·4와 전체 목록 섹션만 교체합니다. 슬라이드 1·2·3은 4단계에서 얻은 실제 이미지 URL을 그대로 씁니다. CSS·디자인 토큰(브랜드 컬러·폰트 등)은 건드리지 않습니다 — 단, 슬라이드 1(표지)·3(오버레이)과 슬라이드 2(좌우분할)의 사진은 예외로, 사진을 억지로 박스에 채우거나(`cover`) 줄여 넣지(`contain`) 않고, 사진 원본 비율 그대로 폭 100%·높이 auto로 보여주면서 슬라이드(카드) 자체가 사진 높이에 맞춰 늘어나도록 만들어뒀습니다(`.cover-photo`/`.overlay-photo`를 실제 `<img>`로 두고 `.cover-content`/`.overlay-content` 텍스트를 같은 그리드 칸에 겹쳐 오버레이하는 구조). 사진이 세로로 길면 카드도 그만큼 길어지는 게 의도된 동작이니 그대로 두고, 다시 고정 높이 박스나 `object-fit`/`background-size: cover`·`contain`으로 되돌리지 마세요.
 8. **검증**: Playwright로 데스크톱(~700px)·모바일(~390px) 두 뷰포트에서 가로 스크롤 없음, 텍스트 겹침 없음을 확인합니다. 이미지 자체는 샌드박스 네트워크 제약으로 로컬에서 안 뜰 수 있으니(정상), 4단계의 `hotlinkOk` 확인으로 대신합니다.
 9. **커밋·배포**: 이 저장소의 일반적인 브랜치 규칙에 따라(`claude/morning-realestate-news-kakao-q55sf2` 브랜치, PR 생성 후 머지) `docs/briefing-infographic.html`을 커밋·푸시·PR·머지합니다. GitHub Pages 배포(`pages build and deployment` 워크플로)가 끝날 때까지 기다립니다.
-10. **카카오톡 발송**: `morning-realestate-kakao.yml`을 `notify_message`는 비워두고 `skip_kakao_send: true`와 `send_briefing_images: true`를 함께 켜서 실행합니다. 이렇게 하면 카드뉴스를 캡처한 사진 한 장에 링크가 함께 담긴 메시지 한 통만 나갑니다 — 링크만 따로 문자 메시지로 보내지 않습니다(`notify_message`를 채우면 그 문구가 담긴 별도 문자 메시지가 먼저 나가버리므로 반드시 비워두세요).
-
-### 11. 카드뉴스를 이미지 파일로도 카카오톡에 전송하기
-
-`send_briefing_images: true`를 켜면, 위 9단계에서 이미 배포한 `docs/briefing-infographic.html`을 Playwright로 다시 열어 표지부터 검단신도시 실거래 평당가 TOP10까지를 자르지 않고 이어붙인 세로로 긴 이미지 한 장으로 캡처해서 카카오톡 이미지 메시지 한 통(사진+링크)으로 전송합니다. 사진 여러 장으로 쪼개거나 가로세로 비율을 맞추려 자르지 않고, 카드뉴스 자체가 늘어난 그대로 세로로 긴 사진 한 장을 보냅니다(사진 여러 장 대신 하나만 보내달라는 요청, 그리고 카드뉴스 사진이 잘리거나 줄어들지 않게 해달라는 요청에 따른 동작입니다). 실거래 랭킹은 페이지 전체(고유 단지 전부)가 아니라 TOP10까지만 잘라내며, 원래 있던 "MARKET RANKING TOP N"·"전체를 다 보여드립니다" 문구는 캡처 순간에만 "TOP 10"·"전체 N곳 중 상위 10곳" 문구로 바꿔서 개수가 안 맞는 오해를 막습니다(실제 배포 파일은 그대로 둡니다).
-
-- **관련 스크립트**: [`scripts/capture-briefing-images.js`](../scripts/capture-briefing-images.js)(캡처), [`scripts/send-kakao-images.js`](../scripts/send-kakao-images.js)(전송).
-- **동작 순서**: 캡처(사진 한 장) → `docs/kakao-captures/`에 커밋·푸시(다른 커밋처럼 자동으로) → GitHub Pages 배포를 짧게 기다림(이미지 URL이 200으로 응답할 때까지 최대 약 2분 재시도) → 카카오톡으로 전송(사진+링크가 함께 담긴 메시지 한 통).
-- **반드시 `docs/briefing-infographic.html` 배포 이후에 켜세요**: 이 옵션은 그 시점에 GitHub Pages에 떠 있는 페이지를 그대로 찍습니다. 배포 전에 켜면 어제 내용이 찍힙니다.
-- **토큰 재사용**: 이미지 전송은 같은 실행 안에서 `kakao-realestate-news.js`가 이미 발급받은 `access_token`을 그대로 씁니다(각자 새로 토큰을 받으면 그 사이 카카오가 `refresh_token`을 회전시켰을 때 나중 호출이 이미 무효화된 옛 토큰을 쓰게 될 위험이 있어 이를 피했습니다).
-- **이미지 규격**: JPEG·폭 618px 안팎으로 품질 82로 압축합니다. 카드뉴스 사진들이 원본 비율 그대로 세로로 이어지므로 예전(조각당 몇백 KB 수준)보다 파일 용량이 커질 수 있습니다 — 실제 전송 로그의 `CAPTURED ... KB` 줄로 매번 크기를 확인하고, 카카오톡에서 사진이 안 보이는 등 문제가 생기면 `CAPTURE_JPEG_QUALITY` 환경 변수를 낮추는 것을 고려하세요.
+10. **발송 없음**: 카카오톡 발송은 제거돼 이 단계는 없습니다(2026-12-01). 카드는 배포된 링크(https://lifelongdt-beep.github.io/game/briefing-infographic.html)로만 봅니다.
 
 ### 12. 조립·검증 스크립트 (`scripts/card-news/`)
 
@@ -238,10 +159,9 @@ Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk
 4. **검증** — `node scripts/card-news/validate-card.js [--out <폴더>]`: 데스크톱(700px)·모바일(390px)에서 가로 스크롤·겹침·잘림·카드 이음매·랭킹 우측 열 충돌을 검사하고(문제가 있으면 종료 코드 1) 스크린샷을 저장합니다. 이미지는 샌드박스에서 안 뜨므로 회색 자리표시자로 대체합니다.
 
 5. **워크플로·PR 보조** — `gh api`만 쓰는 `node scripts/card-news/actions.js`로 MCP 도구 없이도 처리합니다(Bash timeout은 600000 권장).
-   - `dispatch <작업 브랜치> skip_kakao_send=true`: 데이터 갱신 실행 후 끝날 때까지 대기. 이미지 추출은 `dispatch <작업 브랜치> skip_kakao_send=true --links <링크 파일>`(링크 파일은 `candidates.js <번호들>` 출력을 저장한 것)로 실행하고, 끝나면 `resolved <run_id>`로 결과를 읽습니다.
-   - 발송: `dispatch main skip_kakao_send=true send_briefing_images=true` 후 `steps <run_id>`로 "Send briefing card images to KakaoTalk"가 success인지 확인합니다.
+   - `dispatch <작업 브랜치>`: 데이터 갱신 실행 후 끝날 때까지 대기. 이미지 추출은 `dispatch <작업 브랜치> --links <링크 파일>`(링크 파일은 `candidates.js <번호들>` 출력을 저장한 것)로 실행하고, 끝나면 `resolved <run_id>`로 결과를 읽습니다.
    - `pr-merge --head <브랜치> --title <제목> --body-file <파일> [--commit-file <파일>]`: PR(draft) 생성 → ready → squash 머지. 이어서 `pages <머지 sha>`로 Pages 배포 완료를 기다립니다.
-   - `resolve_image_urls`에 `skip_kakao_send=true`가 빠졌거나, 발송 단계에 `notify_message`·`resolve_image_urls`를 넣거나, 발송을 main이 아닌 ref에서 실행하려 하면 실행 전에 거부합니다.
+   - `resolve_image_urls`에 10건을 넘게 넣으면 실행 전에 거부합니다.
 
 `content.json` 형식(텍스트는 한국어로만, 이미지 주소는 반드시 3단계에서 확인한 https 주소):
 
@@ -273,7 +193,7 @@ Secrets 등록 후 저장소 **Actions → Morning Real Estate News to KakaoTalk
 
 매일 한국시간 오전 7시·오후 7시, 위 절차 전체(재료 데이터 갱신 → 판단·선별 → 페이지 조립 → 검증 → 커밋·배포 → 카카오톡 발송)를 수행하도록 예약돼 있습니다(Claude Code Remote의 Routine 기능, GitHub Actions의 `schedule` 트리거가 아니라 별도 스케줄러라 정시에 더 안정적으로 실행됩니다). 시간을 바꾸거나 끄고 싶으면 Routine 목록에서 이 카드뉴스용 항목을 찾아 수정·삭제하면 됩니다.
 
-기존 자동 다이제스트(06:07/18:07 KST 예약)는 `docs/index.html`·`docs/geomdan.html` 갱신은 그대로 계속하지만, 카카오톡 발송은 이 카드뉴스와 겹치지 않도록 껐습니다(위 9번 문단 참고 — 정기 스케줄 실행은 항상 `skip_kakao_send`가 자동으로 켜짐). 그래서 카카오톡은 이 큐레이션 카드뉴스(오전 7시·오후 7시)만 하루 2번 옵니다. 자동 다이제스트 자체를 끄지 않는 이유는 오픈채팅방에 고정해 둔 `docs/index.html`/`docs/geomdan.html` 링크가 계속 최신 내용을 보여줘야 하기 때문입니다.
+기존 자동 다이제스트는 `docs/index.html`·`docs/geomdan.html`을 갱신합니다(카카오톡 발송은 2026-12-01에 제거). 자동 다이제스트 자체를 끄지 않는 이유는 오픈채팅방에 고정해 둔 `docs/index.html`/`docs/geomdan.html` 링크가 계속 최신 내용을 보여줘야 하기 때문입니다.
 
 ## 발송 안정화 (2026-10-11)
 

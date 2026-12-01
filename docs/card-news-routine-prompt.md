@@ -30,7 +30,7 @@
    - 재부키 인사이트(insight, 3~4문장): prepare가 보여 준 "인사이트 자료" 목록에서 오버레이 기사 주제와 맞는 항목이 있고 STALE이 아니면 docs/insight-facts.md의 그 항목을 읽어 쓰고 WebSearch는 하지 않는다. 맞는 게 없거나 STALE이면 WebSearch로 현재 시행 중인 제도·규제·기준 수치를 확인해(출처 2곳 이상에서 같게 확인된 것만, 법 개정은 발표·시행 구분) 1~3개를 숫자와 함께 쓰고, 그 내용을 docs/insight-facts.md에 `## 주제 (확인 YYYY-MM-DD)` 형식으로 추가·갱신한다(finalize가 함께 커밋한다).
    - 검단신도시와 실제로 관련 없는 기사를 다룰 때 억지로 검단과 엮지 마(예: 7호선 청라국제도시 연장은 검단과 무관). 검단 자체 기사일 때만 서부권 광역급행철도·GTX-D 같은 실제 관련 사업을 근거로 쓴다.
 5. `node scripts/card-news/run.js finalize <T> --title "<한국어 PR 제목>"` — 조립·레이아웃 검증·커밋·푸시·PR 병합·Pages 배포 확인·브랜치 재동기화까지 한 번에 하고 결과를 몇 줄로 출력한다. 검증 실패면 content.json을 고쳐 다시 실행한다. 이 명령은 docs/briefing-infographic.html(과 docs/insight-facts.md 변경분)만 커밋한다.
-6. 여기서 끝낸다. 카카오톡 발송(send_briefing_images·notify_message가 들어간 워크플로 실행)은 절대 하지 마.
+6. 여기서 끝낸다. 카카오톡 발송 기능은 코드에서 제거됐으니 신경 쓰지 마.
 
 지켜야 할 것:
 - 전부 한국어로만 작성해. 일본어 등 다른 언어는 절대 섞지 마.

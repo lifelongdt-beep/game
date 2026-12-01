@@ -60,7 +60,7 @@ const FRESH_MIN_ARTICLES = 5;
 // 수집 스크립트 자체가 뉴스 요청을 실패 시 최대 5번 다시 시도하고, 그래도 기사가 없으면 기존 페이지를 덮어쓰지 않는다.
 // 결과가 너무 적으면 사용자가 prepare를 한 번 더 부르도록 크게 알린다.
 function collect(dir) {
-  const d = node('actions.js', ['dispatch', BRANCH, 'skip_kakao_send=true']);
+  const d = node('actions.js', ['dispatch', BRANCH]);
   if (d.code !== 0) die('데이터 수집 실패: ' + (d.err || d.out).slice(-400));
   must('git', ['fetch', '-q', 'origin', BRANCH], '브랜치 가져오기');
   const idx = must('git', ['show', `origin/${BRANCH}:docs/index.html`], 'index.html 받기').out;
@@ -89,7 +89,7 @@ function images(dir, args) {
   if (c.code !== 0) die(c.err);
   fs.writeFileSync(path.join(dir, 'links.txt'), c.out + '\n');
   console.log(c.err);
-  const d = node('actions.js', ['dispatch', BRANCH, 'skip_kakao_send=true', '--links', path.join(dir, 'links.txt')]);
+  const d = node('actions.js', ['dispatch', BRANCH, '--links', path.join(dir, 'links.txt')]);
   const m = /run=(\d+)/.exec(d.out);
   if (d.code !== 0 || !m) die('이미지 추출 실패: ' + (d.err || d.out).slice(-300));
   const r = node('actions.js', ['resolved', m[1], '--text']);
