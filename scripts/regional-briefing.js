@@ -203,15 +203,15 @@ async function main() {
     });
     console.log(`건축물대장: 호출 ${history.calls.b}번, 아직 못 받은 필지 ${bldMissing}곳`);
     // 지도 단지 점: 건축물대장 도로명 코드로 좌표제공 API(JUSO_KEY)에서 좌표를 받는다(필지마다 한 번).
-    if (history.JUSO_KEY) {
+    {
       let coordMissing = 0;
       // 좌표제공 API는 동시에 부르면 막혀서 시군구를 하나씩, 하루 최대 JUSO_BUDGET_MS(기본 25분)만 돈다. 남은 곳은 다음 날 이어 받는다.
       const coordDeadline = Math.min(Date.now() + Number(process.env.JUSO_BUDGET_MS || 1500000), globalDeadline);
       await pool(ordered, 1, async (r) => {
         coordMissing += await history.updateCoords(r.code, now, coordDeadline);
       });
-      console.log(`단지 좌표: 호출 ${history.calls.j}번, 찾음 ${history.coordStats.ok}곳, 좌표 없음 ${history.coordStats.none}곳, 아직 못 받은 필지 ${coordMissing}곳`);
-    } else console.log('JUSO_KEY가 없어 단지 좌표는 받지 않습니다.');
+      console.log(`단지 좌표: 호출 ${history.calls.j}번, 찾음 ${history.coordStats.ok}곳(주소 API ${history.coordStats.juso || 0}, 오픈스트리트맵 ${history.coordStats.osm || 0}, OSM 호출 ${history.calls.o || 0}번), 좌표 없음 ${history.coordStats.none}곳, 아직 못 받은 필지 ${coordMissing}곳`);
+    }
     console.log(`실거래 기록: 최근 달 갱신 ${report.ok}곳, 실패 ${report.failed}곳, 아직 못 채운 지난 달 ${report.missing}개 ` +
       `(호출 매매 ${history.calls.t}번, 전월세 ${history.calls.r}번, 분양권 ${history.calls.s}번)`);
   } else {

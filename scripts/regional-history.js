@@ -425,32 +425,79 @@ async function fetchCoordRaw(road, deadline) {
   return utmkToWgs84(Number(j.entX), Number(j.entY));
 }
 // 시군구 하나의 매매 필지 중 좌표를 아직 모르는 곳을 받는다(건축물대장 도로명 코드가 있는 필지만). 돌려주는 값: 못 받은 필지 수
+// 주소 API(juso)에서 좌표를 못 찾으면 건축물대장 주소로 오픈스트리트맵(Nominatim)에서 찾는다.
+// Nominatim 이용 규칙: 1초에 한 번 이하, 앱을 알 수 있는 User-Agent, 결과는 저장해 다시 묻지 않기. 한 번 실행에 OSM_CALL_LIMIT번까지만.
+const OSM_URL = 'https://nominatim.openstreetmap.org/search';
+const OSM_CALL_LIMIT = Number(process.env.OSM_CALL_LIMIT || 1500);
+let osmLast = 0;
+async function fetchOsm(query, deadline) {
+  const wait = osmLast + 1100 - Date.now();
+  if (wait > 0) await sleep(wait);
+  osmLast = Date.now();
+  calls.o = (calls.o || 0) + 1;
+  const q = new URLSearchParams({ q: query, format: 'json', countrycodes: 'kr', limit: '1' });
+  const res = await fetch(`${OSM_URL}?${q}`, { headers: { 'User-Agent': 'regional-briefing/1.0 (https://github.com/lifelongdt-beep/game)', 'Accept-Language': 'ko' }, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+  const j = (await res.json())[0];
+  return j && j.lat && j.lon ? [Number(j.lat), Number(j.lon)] : null;
+}
+// "인천광역시 검단구 청마로 124 (당하동)" → "인천광역시 청마로 124" (새로 생긴 구 이름은 지도 자료에 아직 없을 수 있어 구를 뺀 것도 묻는다)
+function osmQueries(info) {
+  const out = [];
+  const clean = (a) => String(a || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/번지$/, '').replace(/\s+/g, ' ').trim();
+  for (const a of [clean(info?.addr), clean(info?.jibun)]) {
+    if (!a) continue;
+    out.push(a);
+    const parts = a.split(' ');
+    if (parts.length > 3 && /[구군]$/.test(parts[1])) out.push([parts[0], ...parts.slice(2)].join(' '));
+  }
+  return [...new Set(out)];
+}
 async function updateCoords(code, now, deadline) {
-  if (!JUSO_KEY || jusoFails >= 5) return 0;
   const lots = new Set();
   for (const ym of monthList(now, TRADE_MONTHS)) for (const r of readRaw(code, ym, 't')?.rows || []) if (r[7]) lots.add(r[7]);
   let missing = 0;
   for (const lot of lots) {
     const cur = readCoord(lot);
-    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. 진단을 넣기 전(v 없음)의 none은 바로 다시 받는다.
-    if (cur && (cur.lat || (cur.v === 3 && Date.now() - Date.parse(cur.at) < 30 * 864e5))) continue;
-    const road = readBld(lot)?.road;
-    if (!road) continue;
-    if (Date.now() >= deadline || calls.j >= JUSO_CALL_LIMIT || jusoFails >= 5) {
+    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. OSM까지 찾아보기 전(v 4 미만)의 none은 바로 다시 받는다.
+    if (cur && (cur.lat || (cur.v >= 4 && Date.now() - Date.parse(cur.at) < 30 * 864e5))) continue;
+    const bld = readBld(lot);
+    const road = bld?.road;
+    const queries = osmQueries(bld?.info);
+    if (!road && !queries.length) continue;
+    if (Date.now() >= deadline) {
       missing++;
       continue;
     }
-    try {
-      const p = await fetchCoord(road, deadline);
-      fs.mkdirSync(path.dirname(coordPath(lot)), { recursive: true });
-      fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) } : { at: new Date().toISOString(), none: 1, v: 3 }));
-      coordStats[p ? 'ok' : 'none']++;
-      jusoFails = 0;
-    } catch (err) {
-      jusoFails++;
-      if (jusoFails === 5) console.error(`[${code}] ${err.message} — 좌표제공 API가 연달아 실패해 이번 실행에서는 건너뜁니다(비밀값 JUSO_KEY 확인).`);
-      missing++;
+    let p = null;
+    if (road && JUSO_KEY && jusoFails < 5 && calls.j < JUSO_CALL_LIMIT) {
+      try {
+        p = await fetchCoord(road, deadline);
+        jusoFails = 0;
+      } catch (err) {
+        jusoFails++;
+        if (jusoFails === 5) console.error(`[${code}] ${err.message} — 좌표제공 API가 연달아 실패해 이번 실행에서는 오픈스트리트맵만 씁니다(비밀값 JUSO_KEY 확인).`);
+      }
     }
+    let src = p ? 'juso' : '';
+    for (const q of queries) {
+      if (p || (calls.o || 0) >= OSM_CALL_LIMIT || Date.now() >= deadline) break;
+      try {
+        p = await fetchOsm(q, deadline);
+        if (p) src = 'osm';
+      } catch (err) {
+        console.error(`[${code}] ${err.message}`);
+        break;
+      }
+    }
+    if (!p && ((calls.o || 0) >= OSM_CALL_LIMIT || Date.now() >= deadline)) {
+      missing++;
+      continue;
+    }
+    fs.mkdirSync(path.dirname(coordPath(lot)), { recursive: true });
+    fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6), src } : { at: new Date().toISOString(), none: 1, v: 4 }));
+    coordStats[p ? 'ok' : 'none']++;
+    if (p) coordStats[src] = (coordStats[src] || 0) + 1;
   }
   return missing;
 }
