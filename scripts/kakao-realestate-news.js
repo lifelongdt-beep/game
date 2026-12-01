@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// 매일 아침 부동산 관련 뉴스를 모아 카카오톡 '나에게 보내기'로 전송한다.
+// 부동산 뉴스·검단신도시 뉴스·검단신도시 실거래가를 모아 다이제스트 페이지(docs/index.html, docs/geomdan.html)를 만든다.
+// (2026-12-01: 카카오톡 발송 기능은 사용자 요청으로 제거했다. 파일 이름은 다른 스크립트·문서가 참조해서 그대로 둔다.)
 // 필요한 환경 변수는 docs/kakao-realestate-news-setup.md 참고.
 
 const fs = require('fs');
@@ -21,19 +22,8 @@ const TRANSPORT_POLICY_QUERY =
   process.env.TRANSPORT_POLICY_QUERY ||
   '("국가철도망 구축계획" OR "철도망 구축계획" OR "철도망 계획" OR "철도 대전환" OR "광역교통 기본계획" OR "광역교통 시행계획" OR 광역교통개선대책 OR "대도시권 광역교통" OR 국가도로망 OR "도로건설계획") when:1d';
 const DIGEST_PAGE_URL = process.env.DIGEST_PAGE_URL || 'https://lifelongdt-beep.github.io/game/';
-// 설정돼 있으면 평소 뉴스/실거래가 수집·발송을 건너뛰고 이 문구만 카카오톡으로
-// 보낸다(점검 결과 등을 즉석에서 알릴 때 workflow_dispatch 입력으로 채운다).
-const NOTIFY_MESSAGE = process.env.NOTIFY_MESSAGE || '';
-// 뉴스·실거래가를 평소대로 수집해 docs/index.html·docs/geomdan.html·실거래가
-// 캐시는 그대로 갱신하되, 카카오톡 자동 다이제스트 발송만 건너뛴다. 사람이 그
-// 데이터를 직접 읽고 골라 만드는 별도 큐레이션 브리핑(docs/briefing.html)을
-// 새로 실행할 때, 자동 다이제스트 메시지가 중복으로 한 번 더 나가는 것을
-// 막기 위한 용도다.
-const SKIP_KAKAO_SEND = process.env.SKIP_KAKAO_SEND === 'true';
-
 // 다이제스트 페이지(renderCombinedPage) 맨 아래에 항상 붙는 오픈채팅방 초대
-// 문구. 카카오톡 메시지 첫 화면에는 넣지 않는다(링크가 여러 개 섞이면
-// 산만해서 페이지 쪽에만 둔다).
+// 문구.
 const OPENCHAT_INVITE_TEXT =
   process.env.OPENCHAT_INVITE_TEXT ||
   '이 메세지를 매일 보고 검단신도시 관련 집단지성을 느끼고 싶으시면 재부키 오픈채팅방으로 오세요.';
@@ -123,40 +113,8 @@ const isExcludedApt = (t) => GEOMDAN_EXCLUDED_APTS.has(normalizeAptName(t.apt));
 const GEOMDAN_TRANSACTION_FALLBACK_BUDGET_MS = Number(process.env.GEOMDAN_TRANSACTION_FALLBACK_BUDGET_MS || 30000);
 const TRANSACTIONS_CACHE_PATH = 'docs/geomdan-transactions-cache.json';
 
-// 다른 스크립트가 함수만 가져다 쓸 때(require)는 카카오 키가 없어도 되므로 직접 실행할 때만 필수로 검사한다.
+// 직접 실행할 때만 main()을 부른다(아래 IS_MAIN).
 const IS_MAIN = require.main === module;
-const REST_API_KEY = IS_MAIN ? requireEnv('KAKAO_REST_API_KEY') : process.env.KAKAO_REST_API_KEY || '';
-const REFRESH_TOKEN = IS_MAIN ? requireEnv('KAKAO_REFRESH_TOKEN') : process.env.KAKAO_REFRESH_TOKEN || '';
-const CLIENT_SECRET = process.env.KAKAO_CLIENT_SECRET || '';
-
-function requireEnv(name) {
-  const value = process.env[name];
-  if (!value) {
-    console.error(`필수 환경 변수 ${name} 가 설정되지 않았습니다.`);
-    process.exit(1);
-  }
-  return value;
-}
-
-async function refreshAccessToken() {
-  const body = new URLSearchParams({
-    grant_type: 'refresh_token',
-    client_id: REST_API_KEY,
-    refresh_token: REFRESH_TOKEN,
-  });
-  if (CLIENT_SECRET) body.set('client_secret', CLIENT_SECRET);
-
-  const res = await fetchWithTimeout('https://kauth.kakao.com/oauth/token', FETCH_TIMEOUT_MS, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
-    body,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(`카카오 토큰 갱신 실패: ${res.status} ${JSON.stringify(data)}`);
-  }
-  return data; // { access_token, expires_in, refresh_token?, refresh_token_expires_in?, ... }
-}
 
 function decodeEntities(str) {
   return str
@@ -743,87 +701,10 @@ function formatAmount(manwonStr) {
   return rest > 0 ? `${eok}억 ${rest.toLocaleString('ko-KR')}만원` : `${eok}억원`;
 }
 
-async function sendKakaoTemplate(accessToken, templateObject) {
-  const res = await fetchWithTimeout('https://kapi.kakao.com/v2/api/talk/memo/default/send', FETCH_TIMEOUT_MS, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
-    },
-    body: new URLSearchParams({ template_object: JSON.stringify(templateObject) }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(`카카오톡 전송 실패: ${res.status} ${JSON.stringify(data)}`);
-  }
-  return data;
-}
-
-async function sendKakaoText(accessToken, text, link) {
-  return sendKakaoTemplate(accessToken, {
-    object_type: 'text',
-    text,
-    link: { web_url: link, mobile_web_url: link },
-    button_title: '기사 보기',
-  });
-}
-
-function truncate(str, max) {
-  return str.length > max ? `${str.slice(0, max - 1)}…` : str;
-}
-
-function currentPeriodLabel() {
-  const hour = Number(
-    new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul', hour: '2-digit', hour12: false })
-  );
-  return hour < 12 ? '오전' : '오후';
-}
-
-// 카카오 '나에게 보내기'는 text 타입(제목 + 링크 1개)만 안정적으로 클릭이 된다.
-// list 타입은 이미지가 있어도 눌리지 않는 평면 카드로만 뜨는 걸 실제 테스트로 확인해서
-// 기사 제목을 전부 한 메시지 본문에 나열하고, 링크는 전체 목록이 있는 다이제스트
-// 페이지 하나로 보내는 방식으로 대신한다. (페이지 안 링크는 각각 정상 클릭됨)
-//
-// 부동산 뉴스·검단신도시 뉴스·검단신도시 실거래가를 메시지 한 통에 다 담기로
-// 하면서, 섹션마다 [라벨]을 붙여 순서대로 채워 넣는다. 카카오 text 타입 안전
-// 길이(180자) 안에서는 각 섹션 전체를 다 넣을 수 없으므로 앞쪽 몇 건만 들어가고
-// 나머지는 링크로 연결된 페이지에서 확인하게 된다. 오픈채팅방 초대 문구는
-// 메시지 첫 화면에는 넣지 않고(링크가 여러 개 섞이면 산만해서) 링크로 연결된
-// 페이지 맨 아래에만 표시한다(renderCombinedPage 참고).
-async function sendCombinedDigest(accessToken, header, sections, link) {
-  const maxTotalLen = 180;
-  const lines = [header];
-  let used = header.length;
-  let sentAny = false;
-
-  sectionLoop: for (const section of sections) {
-    for (const itemText of section.items) {
-      const prefix = section.nearbyItems && section.nearbyItems.has(itemText) ? '🔗 ' : '';
-      const line = truncate(`[${section.label}] ${prefix}${itemText}`, 45);
-      if (used + line.length + 1 > maxTotalLen) break sectionLoop;
-      lines.push(line);
-      used += line.length + 1;
-      sentAny = true;
-    }
-  }
-
-  if (!sentAny) {
-    lines.push(truncate('오늘은 새로 조회된 소식이 없어요.', 45));
-  }
-
-  await sendKakaoText(accessToken, lines.join('\n'), link);
-  console.log(`[${header}] ${lines.length - 1}건을 메시지 한 통으로 전송했습니다 (전체 목록은 링크로 연결).`);
-}
-
 function writeOutput(name, value) {
   const outputPath = process.env.GITHUB_OUTPUT;
   if (!outputPath) return;
   fs.appendFileSync(outputPath, `${name}<<KAKAO_EOF\n${value}\nKAKAO_EOF\n`);
-}
-
-// 스텝 출력으로 넘기는 토큰은 Actions가 자동으로 가려주지 않아, 쓰기 전에 직접 마스킹 등록한다.
-function maskSecret(value) {
-  if (value) console.log(`::add-mask::${value}`);
 }
 
 function escapeHtml(str) {
@@ -986,43 +867,9 @@ function publishCombinedPage(filename, articles, geomdanArticles, transactionsRe
 }
 
 async function main() {
-  // 카카오 토큰이 만료돼도(약 60일마다 재발급 필요) 뉴스·실거래가 데이터 갱신은 멈추지 않게 한다.
-  // 발송을 건너뛰는 실행(SKIP_KAKAO_SEND)이면 경고만 남기고 데이터 수집을 계속한다 — 이 경우 access_token이
-  // 없으므로 뒤의 카드 이미지 발송 단계는 실패해 토큰 문제를 계속 드러낸다.
-  let tokenData;
-  try {
-    tokenData = await refreshAccessToken();
-  } catch (err) {
-    if (!SKIP_KAKAO_SEND || NOTIFY_MESSAGE) throw err;
-    console.log(`::warning::${err.message} — KAKAO_REFRESH_TOKEN을 새로 발급해 저장소 Secret에 넣어야 카카오톡 발송이 됩니다. 데이터 갱신은 계속합니다.`);
-  }
-  if (tokenData) {
-    const accessToken = tokenData.access_token;
-    maskSecret(accessToken);
-    maskSecret(tokenData.refresh_token);
-
-    if (tokenData.refresh_token && tokenData.refresh_token !== REFRESH_TOKEN) {
-      console.log('카카오 refresh_token이 새로 발급되었습니다.');
-      writeOutput('new_refresh_token', tokenData.refresh_token);
-    }
-    // 카드뉴스 캡처 이미지를 보내는 별도 단계(scripts/send-kakao-images.js)가
-    // 이 access_token을 그대로 재사용한다 — 각자 refresh_token으로 새로
-    // 토큰을 받으면, 그 사이 카카오가 refresh_token을 회전시켰을 때 나중 호출이
-    // 이미 무효화된 옛 토큰을 쓰게 될 위험이 있어 이를 피하려는 의도다.
-    writeOutput('access_token', accessToken);
-  }
-  const accessToken = tokenData && tokenData.access_token;
-
-  if (NOTIFY_MESSAGE) {
-    await sendKakaoText(accessToken, NOTIFY_MESSAGE, DIGEST_PAGE_URL);
-    console.log('알림 메시지를 카카오톡으로 전송했습니다.');
-    return;
-  }
-
   const articles = await appendTransportPolicyArticles(await fetchNewsSafe(NEWS_QUERY, ARTICLE_COUNT));
   const geomdanArticles = await fetchGeomdanArticles(GEOMDAN_ARTICLE_COUNT);
   const geomdanResult = await fetchGeomdanTransactions();
-  const geomdanTransactions = geomdanResult.transactions;
 
   // 뉴스 검색이 모두 실패해 기사가 하나도 없으면, 빈 목록으로 기존 페이지를 덮어쓰지 않고 마지막 정상 페이지를 그대로 둔다.
   if (articles.length === 0 && geomdanArticles.length === 0 && newsFailureCount > 0) {
@@ -1033,34 +880,6 @@ async function main() {
     publishCombinedPage('index.html', articles, geomdanArticles, geomdanResult);
     publishCombinedPage('geomdan.html', articles, geomdanArticles, geomdanResult);
   }
-
-  if (SKIP_KAKAO_SEND) {
-    console.log('SKIP_KAKAO_SEND가 설정돼 있어 카카오톡 자동 다이제스트 발송을 건너뜁니다.');
-    return;
-  }
-
-  const period = currentPeriodLabel();
-
-  // 부동산 뉴스·검단신도시 뉴스·검단신도시 실거래가를 메시지 한 통에 모아 보낸다
-  // (예전에는 뉴스 두 종류를 메시지 두 통으로 나눠 보냈다). 실거래 한 줄은
-  // "동 금액(평당 X만)" 형태로 압축한다.
-  const nearbyGeomdanTitles = new Set(geomdanArticles.filter((a) => a.nearby).map((a) => a.title));
-  const transactionLines = geomdanTransactions.map((t) => {
-    const perPyeong = pricePerPyeong(t.amount, t.area);
-    const perPyeongText = perPyeong ? `(평당${perPyeong.toLocaleString('ko-KR')}만)` : '';
-    return `${t.dong} ${formatAmount(t.amount)}${perPyeongText}`;
-  });
-
-  await sendCombinedDigest(
-    accessToken,
-    `🏠 ${period} 부동산 종합`,
-    [
-      { label: '뉴스', items: articles.map((a) => a.title) },
-      { label: '검단', items: geomdanArticles.map((a) => a.title), nearbyItems: nearbyGeomdanTitles },
-      { label: geomdanResult.stale ? '실거래(임시)' : '실거래', items: transactionLines },
-    ],
-    DIGEST_PAGE_URL
-  );
 }
 
 // 지역 선택형 브리핑(scripts/regional-briefing.js)이 뉴스 수집·실거래 조회 함수를 다시 쓴다.
