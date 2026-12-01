@@ -210,7 +210,7 @@ async function main() {
       await pool(ordered, 1, async (r) => {
         coordMissing += await history.updateCoords(r.code, now, coordDeadline);
       });
-      console.log(`단지 좌표: 호출 ${history.calls.j}번, 아직 못 받은 필지 ${coordMissing}곳`);
+      console.log(`단지 좌표: 호출 ${history.calls.j}번, 찾음 ${history.coordStats.ok}곳, 좌표 없음 ${history.coordStats.none}곳, 아직 못 받은 필지 ${coordMissing}곳`);
     } else console.log('JUSO_KEY가 없어 단지 좌표는 받지 않습니다.');
     console.log(`실거래 기록: 최근 달 갱신 ${report.ok}곳, 실패 ${report.failed}곳, 아직 못 채운 지난 달 ${report.missing}개 ` +
       `(호출 매매 ${history.calls.t}번, 전월세 ${history.calls.r}번, 분양권 ${history.calls.s}번)`);

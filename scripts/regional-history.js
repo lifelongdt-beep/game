@@ -383,6 +383,7 @@ let jusoFails = 0;
 const JUSO_GAP_MS = Number(process.env.JUSO_GAP_MS || 250);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let jusoLast = 0;
+const coordStats = { ok: 0, none: 0 };
 async function fetchCoord(road, deadline) {
   for (let attempt = 0; ; attempt++) {
     const wait = jusoLast + JUSO_GAP_MS - Date.now();
@@ -404,7 +405,14 @@ async function fetchCoordOnce(road, deadline) {
   const common = data?.results?.common || {};
   if (String(common.errorCode) !== '0') throw new Error(`좌표제공 API 오류: ${common.errorCode} ${common.errorMessage || ''}`);
   const j = (data.results.juso || [])[0];
-  if (!j || !j.entX || !j.entY) return null;
+  if (!j || !j.entX || !j.entY) {
+    // 원인을 알 수 있게 처음 몇 건은 요청 값(키 제외)과 응답 요약을 남긴다.
+    if (coordStats.none < 3) {
+      const { confmKey, ...shown } = Object.fromEntries(q);
+      console.log(`좌표 없음 예: 요청 ${JSON.stringify(shown)} 응답 ${JSON.stringify({ common, juso: (data.results.juso || []).slice(0, 1) }).slice(0, 400)}`);
+    }
+    return null;
+  }
   return utmkToWgs84(Number(j.entX), Number(j.entY));
 }
 // 시군구 하나의 매매 필지 중 좌표를 아직 모르는 곳을 받는다(건축물대장 도로명 코드가 있는 필지만). 돌려주는 값: 못 받은 필지 수
@@ -415,7 +423,8 @@ async function updateCoords(code, now, deadline) {
   let missing = 0;
   for (const lot of lots) {
     const cur = readCoord(lot);
-    if (cur && (cur.lat || Date.now() - Date.parse(cur.at) < 30 * 864e5)) continue;
+    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. 진단을 넣기 전(v 없음)의 none은 바로 다시 받는다.
+    if (cur && (cur.lat || (cur.v && Date.now() - Date.parse(cur.at) < 30 * 864e5))) continue;
     const road = readBld(lot)?.road;
     if (!road) continue;
     if (Date.now() >= deadline || calls.j >= JUSO_CALL_LIMIT || jusoFails >= 5) {
@@ -425,7 +434,8 @@ async function updateCoords(code, now, deadline) {
     try {
       const p = await fetchCoord(road, deadline);
       fs.mkdirSync(path.dirname(coordPath(lot)), { recursive: true });
-      fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) } : { at: new Date().toISOString(), none: 1 }));
+      fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) } : { at: new Date().toISOString(), none: 1, v: 2 }));
+      coordStats[p ? 'ok' : 'none']++;
       jusoFails = 0;
     } catch (err) {
       jusoFails++;
@@ -626,4 +636,5 @@ function writeLongFile(region, now, dir) {
   return 1;
 }
 
-module.exports = { updateRegion, updateBuildings, updateCoords, utmkToWgs84, JUSO_KEY, recentTrades, writeAptFiles, calls, SERVICE_KEY, TRADE_MONTHS, RENT_MONTHS, PRESALE_MONTHS };
+module.exports = {
+  coordStats, updateRegion, updateBuildings, updateCoords, utmkToWgs84, JUSO_KEY, recentTrades, writeAptFiles, calls, SERVICE_KEY, TRADE_MONTHS, RENT_MONTHS, PRESALE_MONTHS };
