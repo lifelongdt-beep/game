@@ -590,7 +590,7 @@ ul.rec .right{text-align:right;white-space:nowrap}
     else if (tx.status === 'error') html += '<p class="warn">오늘 실거래가 조회가 실패했어요.</p>';
     if (!rows.length) { $('tx').innerHTML = html + '<p class="note">최근 ' + months + '개월 안에 신고된 아파트 거래가 없어요.</p>'; return; }
     if (dongs.length > 1) {
-      html += '<div class="chips"><button class="chip" data-dong="" aria-pressed="' + !dongFilter + '">전체</button>' +
+      html += '<div class="chips wrap-chips"><button class="chip" data-dong="" aria-pressed="' + !dongFilter + '">전체</button>' +
         dongs.map(function (d) { return '<button class="chip" data-dong="' + esc(d) + '" aria-pressed="' + (d === dongFilter) + '">' + esc(labels[d]) + '</button>'; }).join('') + '</div>';
     }
     var ppys = view.map(function (r) { return r.ppy; }).filter(Boolean).sort(function (a, b) { return a - b; });
