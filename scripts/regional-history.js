@@ -397,7 +397,16 @@ async function fetchCoord(road, deadline) {
     }
   }
 }
+// 2026년에 새로 생긴 구는 건축물대장에는 새 코드로, 주소 DB에는 예전 코드로 남아 있을 수 있다.
+// 새 코드로 좌표가 없으면 예전 시군구 코드로 한 번 더 찾는다. { 새 코드: 예전 코드 }
+const OLD_SIGUNGU = { 28290: '28260' };
 async function fetchCoordOnce(road, deadline) {
+  const p = await fetchCoordRaw(road, deadline);
+  const old = OLD_SIGUNGU[road.adm.slice(0, 5)];
+  if (p || !old) return p;
+  return fetchCoordRaw({ ...road, adm: old + road.adm.slice(5), rn: old + road.rn.slice(5) }, deadline);
+}
+async function fetchCoordRaw(road, deadline) {
   calls.j++;
   const q = new URLSearchParams({ confmKey: JUSO_KEY, admCd: road.adm, rnMgtSn: road.rn, udrtYn: String(road.ug), buldMnnm: String(road.mn), buldSlno: String(road.sn), resultType: 'json' });
   const res = await fetchWithRetry(`${JUSO_COORD_URL}?${q}`, 3, deadline);
@@ -424,7 +433,7 @@ async function updateCoords(code, now, deadline) {
   for (const lot of lots) {
     const cur = readCoord(lot);
     // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. 진단을 넣기 전(v 없음)의 none은 바로 다시 받는다.
-    if (cur && (cur.lat || (cur.v && Date.now() - Date.parse(cur.at) < 30 * 864e5))) continue;
+    if (cur && (cur.lat || (cur.v === 3 && Date.now() - Date.parse(cur.at) < 30 * 864e5))) continue;
     const road = readBld(lot)?.road;
     if (!road) continue;
     if (Date.now() >= deadline || calls.j >= JUSO_CALL_LIMIT || jusoFails >= 5) {
@@ -434,7 +443,7 @@ async function updateCoords(code, now, deadline) {
     try {
       const p = await fetchCoord(road, deadline);
       fs.mkdirSync(path.dirname(coordPath(lot)), { recursive: true });
-      fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) } : { at: new Date().toISOString(), none: 1, v: 2 }));
+      fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) } : { at: new Date().toISOString(), none: 1, v: 3 }));
       coordStats[p ? 'ok' : 'none']++;
       jusoFails = 0;
     } catch (err) {
