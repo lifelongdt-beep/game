@@ -436,7 +436,7 @@ async function updateCoords(code, now, deadline) {
   return missing;
 }
 
-// 거래한 층이 그 동의 꼭대기 층인지. 1 = 탑층, 0 = 아님 또는 모름.
+// 거래한 층이 그 동의 꼭대기 층인지. 1 = 탑층, 3 = 동이 공개되지 않아 확정은 못 하지만 이 층이 꼭대기인 동이 있음(탑층일 수도), 0 = 아님 또는 모름.
 // 동 이름이 맞으면 그 동 층수로, 거래에 동이 없으면 필지의 주거용 동이 모두 같은 높이일 때만 판단한다.
 // 필로티 위 첫 세대 층 거래인지(1층이 필로티라 실제로는 그 동의 가장 낮은 세대 층). 1 = 그렇다, 0 = 아님 또는 모름.
 function pilFlag(row, cache) {
@@ -468,10 +468,13 @@ function topFlag(row, cache) {
   const d = normDong(row[6]);
   if (d && dongs[d]) return dongs[d] === floor ? 1 : 0;
   const hs = [...new Set(Object.values(dongs))];
-  return hs.length === 1 && hs[0] === floor ? 1 : 0;
+  if (hs.length === 1 && hs[0] === floor) return 1;
+  // 거래에 동이 없고(실거래 신고 직후엔 동이 공개되지 않는다) 동마다 높이가 다를 때: 이 층이 꼭대기인 동이 있으면 "탑층일 수도"(3).
+  // 동 이름이 있는데 맞지 않는 경우(위에서 이미 0)와 구분한다.
+  return !d && hs.includes(floor) ? 3 : 0;
 }
 
-// 최근 months개월 매매(브리핑 화면용). 한 줄 = [단지, 법정동, 전용㎡, 금액, 층, "YYYY.MM.DD", 평당가, 신고가, 0(자리), 층 표시(1 탑층, 2 필로티 위, 0 없음)]
+// 최근 months개월 매매(브리핑 화면용). 한 줄 = [단지, 법정동, 전용㎡, 금액, 층, "YYYY.MM.DD", 평당가, 신고가, 0(자리), 층 표시(1 탑층, 2 필로티 위, 3 탑층일 수도(동 미공개), 0 없음)]
 // 신고가: 같은 단지·같은 넓이(전용㎡ 소수점 버림)에서 계약일이 앞선 기록 속 거래(최대 TRADE_MONTHS개월)의 최고가를 넘으면
 // 그 이전 최고가(만원), 아니면 0. 앞선 거래가 하나도 없으면(첫 거래) 신고가로 보지 않는다.
 // 기록이 아직 덜 찼으면(처음 며칠) 그 기간 안의 최고가 기준이다.
@@ -508,7 +511,7 @@ function recentTrades(code, now, months, cutoff, pricePerPyeong) {
       }
       if (r[5] >= cut) {
         const s = String(r[5]);
-        out.push([r[0], r[1], r[2], r[3], r[4], `${s.slice(0, 4)}.${s.slice(4, 6)}.${s.slice(6)}`, pricePerPyeong(r[3], r[2]), best && r[3] > best ? best : 0, 0, topFlag(r, bld) ? 1 : pilFlag(r, bld) ? 2 : 0]);
+        out.push([r[0], r[1], r[2], r[3], r[4], `${s.slice(0, 4)}.${s.slice(4, 6)}.${s.slice(6)}`, pricePerPyeong(r[3], r[2]), best && r[3] > best ? best : 0, 0, topFlag(r, bld) || (pilFlag(r, bld) ? 2 : 0)]);
       }
       dayBest = Math.max(dayBest, r[3]);
     }

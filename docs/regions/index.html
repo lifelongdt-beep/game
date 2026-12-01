@@ -147,8 +147,9 @@ table.hist td:first-child,table.hist th:first-child{text-align:left}
 .tag.pre{background:#fef0c7;color:#b54708;font-size:11px}
 .tag.top{background:#ebe9fe;color:#5925dc;font-size:11px}
 .tag.pil{background:#e0f2fe;color:#026aa2;font-size:11px}
+.tag.topq{background:transparent;border:1px dashed #7a5af8;color:#5925dc;font-size:11px}
 @media (prefers-color-scheme:dark){.tag.pil{background:#0b4a6f;color:#b9e6fe}}
-@media (prefers-color-scheme:dark){.tag.top{background:#2e1a6b;color:#bdb4fe}}
+@media (prefers-color-scheme:dark){.tag.top{background:#2e1a6b;color:#bdb4fe}.tag.topq{border-color:#bdb4fe;color:#bdb4fe}}
 @media (prefers-color-scheme:dark){.tag.hot{background:#55160c;color:#fda29b}}
 .fig .dot.hot{fill:#d92d20;opacity:.9}
 ul.rec{list-style:none;margin:0;padding:0}
@@ -1266,7 +1267,7 @@ ul.rec .right{text-align:right;white-space:nowrap}
   var apt = null, aptReturn = 'briefing';
   // 목록에서 누른 거래의 넓이로 상세를 연다(신고가를 누르면 그 넓이 그래프가 바로 보이게).
   // 층 표시: 탑층(건축물대장 동별 층수의 꼭대기 층), 필로티 위(1층이 필로티라 그 동의 가장 낮은 세대 층).
-  var FLOOR_TAGS = { 1: ['top', '탑층', '건축물대장 기준 이 동의 꼭대기 층이에요'], 2: ['pil', '필로티', '건축물대장 기준 1층이 필로티라 이 동에서 가장 낮은 세대 층이에요'] };
+  var FLOOR_TAGS = { 1: ['top', '탑층', '건축물대장 기준 이 동의 꼭대기 층이에요'], 3: ['topq', '탑층?', '동이 공개되지 않아 확정은 못 했어요. 이 단지에는 이 층이 꼭대기인 동이 있어서 탑층일 수도 있어요'], 2: ['pil', '필로티', '건축물대장 기준 1층이 필로티라 이 동에서 가장 낮은 세대 층이에요'] };
   function floorTag(fl) { var t = FLOOR_TAGS[fl]; return t ? '<span class="tag ' + t[0] + '" title="' + t[2] + '">' + t[1] + '</span>' : ''; }
   function floorText(r, plain) { var t = FLOOR_TAGS[r.fl]; return esc(r.floor) + '층' + (t ? (plain ? '(' + t[1] + ')' : ' ' + floorTag(r.fl)) : ''); }
   function aptButton(r) { return '<button class="link" data-apt-open="' + esc(r.code + '|' + r.dong + '|' + r.apt) + '" data-pick-area="' + Math.floor(r.area) + '">' + esc(r.apt) + '</button>'; }
@@ -1328,7 +1329,7 @@ ul.rec .right{text-align:right;white-space:nowrap}
   }
   // 한 줄 = { dt: 계약 YYYYMMDD, area, price(그래프 값), dep, rent, floor, ct }
   function aptRows(kind) {
-    if (kind === 'trade') return markRecords(apt.rec.t.map(function (x) { return { dt: x[0], area: x[1], price: x[2], floor: x[3], bd: x[4] || '', top: x[5] === 1, pil: x[6] === 1 }; }));
+    if (kind === 'trade') return markRecords(apt.rec.t.map(function (x) { return { dt: x[0], area: x[1], price: x[2], floor: x[3], bd: x[4] || '', top: x[5] === 1, topq: x[5] === 3, pil: x[6] === 1 }; }));
     return apt.rec.r.filter(function (x) { return kind === 'jeonse' ? !x[3] : x[3] > 0; })
       .map(function (x) { return { dt: x[0], area: x[1], dep: x[2], rent: x[3], price: kind === 'jeonse' ? x[2] : x[3], floor: x[4], ct: x[5] }; });
   }
@@ -1695,8 +1696,8 @@ ul.rec .right{text-align:right;white-space:nowrap}
     var rent = apt.kind !== 'trade';
     $('aptList').innerHTML = '<table class="hist"><thead><tr><th>계약일</th><th>넓이</th>' + (rent ? '' : '<th>동</th>') + '<th>층</th>' + (rent ? '<th>구분</th>' : '') + '<th>' + (apt.kind === 'wolse' ? '보증금 / 월세' : apt.kind === 'jeonse' ? '보증금' : '거래가') + '</th></tr></thead><tbody>' +
       v.slice(0, apt.limit).map(function (r) {
-        return '<tr><td>' + fmtDate(r.dt) + '</td><td>' + Math.floor(r.area) + '㎡</td>' + (rent ? '' : '<td>' + (r.bd ? esc(String(r.bd).replace(/동$/, '')) + '동' : '-') + '</td>') + '<td>' + esc(r.floor) + '층' + (r.top ? '<br>' + floorTag(1) : r.pil ? '<br>' + floorTag(2) : '') + '</td>' + (rent ? '<td>' + esc(r.ct || '-') + '</td>' : '') + '<td>' + (r.rec ? '<span class="tag hot">신고가</span>' : '') + (r.pre ? '<span class="tag pre">' + r.pre + '</span>' : '') + '<b>' + esc(priceText(r)) + '</b></td></tr>';
-      }).join('') + '</tbody></table>' + (v.some(function (r) { return r.top || r.pil; }) ? '<p class="note">탑층은 건축물대장의 동별 층수로 확인한 꼭대기 층, 필로티는 1층이 필로티라 그 동에서 가장 낮은 세대 층(보통 2층) 거래예요.</p>' : '') + (v.length > apt.limit ? '<p class="more"><button class="btn" data-more="1">더 보기 (' + (v.length - apt.limit) + '건 남음)</button></p>' : '');
+        return '<tr><td>' + fmtDate(r.dt) + '</td><td>' + Math.floor(r.area) + '㎡</td>' + (rent ? '' : '<td>' + (r.bd ? esc(String(r.bd).replace(/동$/, '')) + '동' : '-') + '</td>') + '<td>' + esc(r.floor) + '층' + (r.top ? '<br>' + floorTag(1) : r.topq ? '<br>' + floorTag(3) : r.pil ? '<br>' + floorTag(2) : '') + '</td>' + (rent ? '<td>' + esc(r.ct || '-') + '</td>' : '') + '<td>' + (r.rec ? '<span class="tag hot">신고가</span>' : '') + (r.pre ? '<span class="tag pre">' + r.pre + '</span>' : '') + '<b>' + esc(priceText(r)) + '</b></td></tr>';
+      }).join('') + '</tbody></table>' + (v.some(function (r) { return r.top || r.pil; }) ? '<p class="note">탑층은 건축물대장의 동별 층수로 확인한 꼭대기 층, 필로티는 1층이 필로티라 그 동에서 가장 낮은 세대 층(보통 2층) 거래예요.</p>' : '') + (v.some(function (r) { return r.topq; }) ? '<p class="note">탑층?은 거래에 동이 공개되지 않아(신고 직후에는 동이 비어 있어요) 확정하지 못했지만, 이 단지에 이 층이 꼭대기인 동이 있어서 탑층일 수도 있다는 표시예요.</p>' : '') + (v.length > apt.limit ? '<p class="more"><button class="btn" data-more="1">더 보기 (' + (v.length - apt.limit) + '건 남음)</button></p>' : '');
   }
   var AREA_COLORS = ['#1f6feb', '#12b76a', '#f79009', '#7a5af8', '#ee46bc', '#0ba5ec', '#667085'];
   function drawApt() {
