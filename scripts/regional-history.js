@@ -439,8 +439,10 @@ async function fetchOsm(query, deadline) {
   const q = new URLSearchParams({ q: query, format: 'json', countrycodes: 'kr', limit: '3' });
   const res = await fetch(`${OSM_URL}?${q}`, { headers: { 'User-Agent': OSM_UA, 'Accept-Language': 'ko' }, signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
-  // 도로(highway)로 찾힌 결과는 그 길의 가운데라 단지와 수백 m~수 km 어긋난다. 건물·단지로 찾힌 것만 쓴다.
-  const j = (await res.json()).find((x) => x && x.lat && x.lon && x.class !== 'highway' && x.class !== 'boundary');
+  // 도로(highway)로 찾힌 결과는 그 길의 가운데라 단지와 수백 m~수 km 어긋난다.
+  // 동네 이름(place=quarter 등)으로 찾히면 동 가운데라 여러 단지가 한 점에 모인다. 건물·단지로 찾힌 것만 쓴다.
+  const ok = (x) => x && x.lat && x.lon && (x.class === 'building' || (x.class === 'landuse' && x.type === 'residential') || (x.class === 'place' && x.type === 'house') || /^(apartments|residential|house)$/.test(x.type || ''));
+  const j = (await res.json()).find(ok);
   return j ? [Number(j.lat), Number(j.lon)] : null;
 }
 // "인천광역시 검단구 청마로 124 (당하동)" → "인천광역시 청마로 124" (새로 생긴 구 이름은 지도 자료에 아직 없을 수 있어 구를 뺀 것도 묻는다)
@@ -496,12 +498,12 @@ function regionBox(pts) {
 }
 async function updateNamed(code, now, deadline) {
   const cur = readNamed(code);
-  if (cur && Date.now() - Date.parse(cur.at) < 7 * 864e5) return 0;
+  if (cur && cur.v >= 2 && Date.now() - Date.parse(cur.at) < 7 * 864e5) return 0;
   if ((calls.ov || 0) >= Number(process.env.OVERPASS_CALL_LIMIT || 300) || Date.now() + 60000 > deadline) return 1;
   const box = regionBox(regionLotCoords(code, now));
   if (!box) return 1;
   const bb = box.join(',');
-  const query = `[out:json][timeout:90];(way["landuse"="residential"]["name"](${bb});relation["landuse"="residential"]["name"](${bb});way["building"="apartments"]["name"](${bb});relation["building"="apartments"]["name"](${bb}););out center tags;`;
+  const query = `[out:json][timeout:120];(nwr["landuse"~"^(residential|construction)$"]["name"](${bb});nwr["building"]["name"](${bb});nwr["place"~"^(neighbourhood|quarter)$"]["name"](${bb}););out center tags;`;
   for (const url of OVERPASS_URLS) {
     calls.ov = (calls.ov || 0) + 1;
     try {
@@ -513,15 +515,16 @@ async function updateNamed(code, now, deadline) {
         const c = e.center || (e.lat ? e : null);
         if (!c) continue;
         const t = e.tags || {};
-        const kind = t.landuse === 'residential' ? 1 : 0;
+        const kind = t.landuse ? 2 : t.building ? 1 : 0;
         for (const n of new Set([t.name, t['name:ko'], t.alt_name, t.official_name, t.old_name].filter(Boolean))) {
           if (/^[\s\dA-Za-z-]*동?$/.test(n)) continue; // "101동" 같은 동 번호만 있는 건물 이름은 뺀다
+          if (!t.landuse && !t.building && !/아파트|단지|마을/.test(n)) continue; // 동네 이름은 아파트 이름처럼 보일 때만
           list.push([n, +c.lat.toFixed(6), +c.lon.toFixed(6), kind]);
         }
       }
       fs.mkdirSync(path.dirname(namedPath(code)), { recursive: true });
-      fs.writeFileSync(namedPath(code), JSON.stringify({ at: new Date().toISOString(), box, list }));
-      namedCache.set(code, { at: new Date().toISOString(), box, list });
+      fs.writeFileSync(namedPath(code), JSON.stringify({ at: new Date().toISOString(), v: 2, box, list }));
+      namedCache.set(code, { at: new Date().toISOString(), v: 2, box, list });
       coordStats.named = (coordStats.named || 0) + 1;
       return 0;
     } catch (err) {
@@ -530,8 +533,21 @@ async function updateNamed(code, now, deadline) {
   }
   return 1;
 }
-// 단지 이름 비교용: 괄호 속, "아파트", 띄어쓰기·기호를 뺀다.
-const normName = (s) => String(s || '').replace(/\(.*?\)/g, '').replace(/아파트|APT/gi, '').replace(/[^0-9A-Za-z가-힣]/g, '').toLowerCase();
+// 단지 이름 비교용: 괄호 속, "아파트", 띄어쓰기·기호, 건물 동 번호("302동")를 뺀다.
+const normName = (s) => String(s || '').replace(/\(.*?\)/g, '').replace(/\s*\d+동$/, '').replace(/아파트|APT/gi, '').replace(/[^0-9A-Za-z가-힣]/g, '').toLowerCase();
+// 이름을 나눈다: 차수("2차"), 단지 번호("1단지"), 역 이름 앞머리("신검단중앙역"), 나머지 핵심 이름.
+function parseName(s) {
+  let n = normName(s);
+  const cha = n.match(/(\d+)차/);
+  const dan = n.match(/(\d+)단지/);
+  n = n.replace(/\d+차/g, '').replace(/\d+단지/g, '');
+  const st = n.match(/^(.*?역)(.{3,})$/);
+  const station = st ? st[1] : '';
+  let core = st ? st[2] : n;
+  const nt = core.match(/^(.*?신도시)(.{3,})$/);
+  if (nt) core = nt[2];
+  return { n: normName(s), core, station, cha: cha ? +cha[1] : 0, dan: dan ? +dan[1] : 0 };
+}
 function lcsLen(a, b) {
   let best = 0;
   const prev = new Array(b.length + 1).fill(0);
@@ -547,34 +563,82 @@ function lcsLen(a, b) {
   return best;
 }
 const distKm = (a, b) => Math.hypot((a[0] - b[0]) * 111, (a[1] - b[1]) * 111 * Math.cos((a[0] * Math.PI) / 180));
-// 실거래 단지 이름과 가장 잘 맞는 지도 단지 위치. near(주소 좌표)가 있으면 그곳에서 3km 넘게 떨어진 같은 이름(다른 지역 같은 브랜드)은 버린다.
-function matchNamed(code, apt, near) {
+// 같은 이름의 건물·단지 점이 가까이(400m 안) 여러 개면 하나로 모아 가운데를 쓴다(단지 영역 점이 있으면 그것만).
+const namedPlaces = new Map();
+function placesOf(code) {
+  if (namedPlaces.has(code)) return namedPlaces.get(code);
   const nm = readNamed(code);
-  const a = normName(apt);
-  if (!nm || a.length < 2) return null;
-  let best = null;
-  const dbg = process.env.COORD_DEBUG && new RegExp(process.env.COORD_DEBUG).test(apt) ? [] : null;
-  for (const [n, lat, lon, kind] of nm.list) {
-    const b = normName(n);
-    if (dbg && new RegExp(process.env.COORD_DEBUG).test(n)) dbg.push(`${n}@${lat},${lon}`);
-    if (b.length < 2) continue;
-    let score = 0;
-    if (a === b) score = 1;
-    else if (a.includes(b) || b.includes(a)) {
-      const s = Math.min(a.length, b.length), l = Math.max(a.length, b.length);
-      if (s >= 4 && s / l >= 0.45) score = 0.6 + 0.3 * (s / l);
-    } else {
-      const r = lcsLen(a, b) / Math.max(a.length, b.length);
-      if (r >= 0.75) score = 0.5 * r;
+  const groups = [];
+  for (const [name, lat, lon, kind] of nm?.list || []) {
+    const key = normName(name);
+    if (key.length < 2) continue;
+    const g = groups.find((x) => x.key === key && distKm([x.lat, x.lon], [lat, lon]) < 0.4);
+    if (!g) groups.push({ key, name, lat, lon, kind, pts: [[lat, lon, kind]] });
+    else {
+      g.pts.push([lat, lon, kind]);
+      const top = Math.max(...g.pts.map((p) => p[2]));
+      const use = g.pts.filter((p) => p[2] === top);
+      g.lat = use.reduce((a, p) => a + p[0], 0) / use.length;
+      g.lon = use.reduce((a, p) => a + p[1], 0) / use.length;
+      g.kind = top;
     }
-    if (!score) continue;
-    const d = near ? distKm(near, [lat, lon]) : 0;
-    if (near && d > 3) continue;
-    score += kind * 0.05 - d * 0.01;
-    if (!best || score > best.score) best = { score, p: [lat, lon] };
   }
-  if (dbg) console.log(`좌표 점검: ${apt} 주소=${near} 고름=${best && best.p} 후보=${dbg.join(' | ')}`);
-  return best && best.p;
+  const out = groups.map((g) => ({ ...parseName(g.name), name: g.name, p: [+g.lat.toFixed(6), +g.lon.toFixed(6)], kind: g.kind }));
+  namedPlaces.set(code, out);
+  return out;
+}
+function coreScore(a, b) {
+  if (a === b) return 1;
+  if (a.includes(b) || b.includes(a)) {
+    const s = Math.min(a.length, b.length), l = Math.max(a.length, b.length);
+    if (s >= 3 && s / l >= 0.4) return 0.6 + 0.3 * (s / l);
+    return 0;
+  }
+  const r = lcsLen(a, b) / Math.max(a.length, b.length);
+  return r >= 0.75 ? 0.5 * r : 0;
+}
+// 지도에 적힌 이름만으로는 어느 단지인지 가릴 수 없는 곳(같은 이름이 두 곳 등)은 사람이 지도에서 확인한 위치를 쓴다.
+let posFix = null;
+function fixedPos(code, apt) {
+  if (!posFix) {
+    try {
+      posFix = JSON.parse(fs.readFileSync(path.join(__dirname, 'regions-apt-pos.json'), 'utf8'));
+    } catch {
+      posFix = {};
+    }
+  }
+  return posFix[code]?.[apt] || null;
+}
+// 실거래 단지 이름과 가장 잘 맞는 지도 단지 위치와 그 지도 이름.
+// 역 이름이 다르거나(신검단중앙역 vs 검단호수공원역), 차수·단지 번호가 서로 다르면 다른 단지로 본다.
+// near(주소 좌표)가 있으면 그곳에서 3km 넘게 떨어진 같은 이름(다른 지역 같은 브랜드)은 버린다.
+function matchNamedFull(code, apt, near) {
+  const fx = fixedPos(code, apt);
+  if (fx) return { p: fx, name: '(직접 확인한 위치)' };
+  const A = parseName(apt);
+  if (A.n.length < 2) return null;
+  let best = null;
+  for (const B of placesOf(code)) {
+    if (A.station && B.station && A.station !== B.station) continue;
+    if (A.cha && B.cha && A.cha !== B.cha) continue;
+    if (A.dan && B.dan && A.dan !== B.dan) continue;
+    let score = A.n === B.n ? 1.2 : coreScore(A.core, B.core);
+    if (!score) continue;
+    if (A.cha && A.cha === B.cha) score += 0.2;
+    else if (!A.cha && B.cha === 1) score += 0.1;
+    else if (A.cha !== B.cha) score -= 0.1;
+    if (A.dan && A.dan === B.dan) score += 0.2;
+    if (A.station && A.station === B.station) score += 0.1;
+    const d = near ? distKm(near, B.p) : 0;
+    if (near && d > 3) continue;
+    score += B.kind * 0.03 - d * 0.005;
+    if (!best || score > best.score) best = { score, p: B.p, name: B.name };
+  }
+  return best;
+}
+function matchNamed(code, apt, near) {
+  const m = matchNamedFull(code, apt, near);
+  return m ? m.p : null;
 }
 async function updateCoords(code, now, deadline) {
   const lots = new Set();
@@ -582,8 +646,8 @@ async function updateCoords(code, now, deadline) {
   let missing = 0;
   for (const lot of lots) {
     const cur = readCoord(lot);
-    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. 도로로 찾힌 결과를 거르기 전(v 5 미만)의 OSM 좌표와 none은 다시 받는다.
-    if (cur && cur.v >= 5 && (cur.lat || Date.now() - Date.parse(cur.at) < 30 * 864e5)) continue;
+    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. 동네·도로로 찾힌 결과를 거르기 전(v 6 미만)의 OSM 좌표와 none은 다시 받는다.
+    if (cur && cur.v >= 6 && (cur.lat || Date.now() - Date.parse(cur.at) < 30 * 864e5)) continue;
     if (cur && cur.lat && cur.src !== 'osm') continue;
     const bld = readBld(lot);
     const road = bld?.road;
@@ -619,7 +683,7 @@ async function updateCoords(code, now, deadline) {
       continue;
     }
     fs.mkdirSync(path.dirname(coordPath(lot)), { recursive: true });
-    fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6), src, v: 5 } : { at: new Date().toISOString(), none: 1, v: 5 }));
+    fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6), src, v: 6 } : { at: new Date().toISOString(), none: 1, v: 6 }));
     coordStats[p ? 'ok' : 'none']++;
     if (p) coordStats[src] = (coordStats[src] || 0) + 1;
   }
@@ -751,14 +815,15 @@ function writeAptFiles(region, now, outDir) {
   // 지도에 적힌 단지 이름 위치가 있으면 그것을 쓴다(주소 좌표는 길 위에 찍히는 일이 있어서).
   for (const [, apts] of byDong) {
     for (const [apt, a] of Object.entries(apts)) {
-      const m = matchNamed(region.code, apt, a.p);
+      const full = matchNamedFull(region.code, apt, a.p);
+      const m = full && full.p;
+      if (process.env.COORD_DEBUG && region.code === '28290') console.log(`좌표 대조: ${apt} → ${full ? full.name + ' @' + m.join(',') : '이름 없음, 주소 ' + a.p}`);
       if (m) {
         a.p = m;
         coordStats.nameHit = (coordStats.nameHit || 0) + 1;
         if (region.code === '28290' && (coordStats.nameShown = (coordStats.nameShown || 0) + 1) <= 8) console.log(`단지 이름 위치 예: ${apt} → ${m.join(',')}`);
       } else {
         coordStats.nameMiss = (coordStats.nameMiss || 0) + 1;
-        if (process.env.COORD_DEBUG) console.log(`좌표 점검: 이름 못 찾음 ${apt} 주소=${a.p}`);
       }
     }
   }
@@ -831,4 +896,4 @@ function writeLongFile(region, now, dir) {
 }
 
 module.exports = {
-  coordStats, updateRegion, updateBuildings, updateCoords, updateNamed, matchNamed, utmkToWgs84, JUSO_KEY, recentTrades, writeAptFiles, calls, SERVICE_KEY, TRADE_MONTHS, RENT_MONTHS, PRESALE_MONTHS };
+  matchNamedFull, coordStats, updateRegion, updateBuildings, updateCoords, updateNamed, matchNamed, utmkToWgs84, JUSO_KEY, recentTrades, writeAptFiles, calls, SERVICE_KEY, TRADE_MONTHS, RENT_MONTHS, PRESALE_MONTHS };
