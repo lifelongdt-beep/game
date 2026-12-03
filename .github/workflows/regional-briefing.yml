@@ -69,6 +69,7 @@ jobs:
           BUNYANGGUAN: ${{ secrets.BUNYANGGUAN }}
           JUSO_KEY: ${{ secrets.JUSO_KEY }}
           REGION_CODES: ${{ github.event.inputs.region_codes }}
+          COORD_DEBUG: ${{ github.event.inputs.region_codes && '어바니티|[0-9]차|칸타빌|호반|시우|미린|라프리체' || '' }}
         run: node scripts/regional-briefing.js
 
       - name: Save raw transaction cache
