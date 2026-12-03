@@ -429,17 +429,19 @@ async function fetchCoordRaw(road, deadline) {
 // Nominatim 이용 규칙: 1초에 한 번 이하, 앱을 알 수 있는 User-Agent, 결과는 저장해 다시 묻지 않기. 한 번 실행에 OSM_CALL_LIMIT번까지만.
 const OSM_URL = 'https://nominatim.openstreetmap.org/search';
 const OSM_CALL_LIMIT = Number(process.env.OSM_CALL_LIMIT || 1500);
+const OSM_UA = 'regional-briefing/1.0 (https://github.com/lifelongdt-beep/game)';
 let osmLast = 0;
 async function fetchOsm(query, deadline) {
   const wait = osmLast + 1100 - Date.now();
   if (wait > 0) await sleep(wait);
   osmLast = Date.now();
   calls.o = (calls.o || 0) + 1;
-  const q = new URLSearchParams({ q: query, format: 'json', countrycodes: 'kr', limit: '1' });
-  const res = await fetch(`${OSM_URL}?${q}`, { headers: { 'User-Agent': 'regional-briefing/1.0 (https://github.com/lifelongdt-beep/game)', 'Accept-Language': 'ko' }, signal: AbortSignal.timeout(20000) });
+  const q = new URLSearchParams({ q: query, format: 'json', countrycodes: 'kr', limit: '3' });
+  const res = await fetch(`${OSM_URL}?${q}`, { headers: { 'User-Agent': OSM_UA, 'Accept-Language': 'ko' }, signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
-  const j = (await res.json())[0];
-  return j && j.lat && j.lon ? [Number(j.lat), Number(j.lon)] : null;
+  // 도로(highway)로 찾힌 결과는 그 길의 가운데라 단지와 수백 m~수 km 어긋난다. 건물·단지로 찾힌 것만 쓴다.
+  const j = (await res.json()).find((x) => x && x.lat && x.lon && x.class !== 'highway' && x.class !== 'boundary');
+  return j ? [Number(j.lat), Number(j.lon)] : null;
 }
 // "인천광역시 검단구 청마로 124 (당하동)" → "인천광역시 청마로 124" (새로 생긴 구 이름은 지도 자료에 아직 없을 수 있어 구를 뺀 것도 묻는다)
 function osmQueries(info) {
@@ -453,14 +455,133 @@ function osmQueries(info) {
   }
   return [...new Set(out)];
 }
+// 지도에 적힌 단지 이름 위치: 오픈스트리트맵에서 시군구 범위 안의 이름 있는 아파트 단지(주거지역·아파트 건물)를 한 번에 받아
+// .cache/regions-raw/coord/named/<시군구>.json = { at, list: [[이름, 위도, 경도, 1 단지/0 건물]] }에 두고 7일마다 새로 받는다.
+// 범위는 그 시군구 필지 주소 좌표에서 잡는다(주소 좌표가 아직 없는 시군구는 다음 날로 미룬다).
+const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const namedPath = (code) => path.join(RAW_DIR, 'coord', 'named', `${code}.json`);
+const namedCache = new Map();
+function readNamed(code) {
+  if (!namedCache.has(code)) {
+    let v = null;
+    try {
+      v = JSON.parse(fs.readFileSync(namedPath(code), 'utf8'));
+    } catch {}
+    namedCache.set(code, v);
+  }
+  return namedCache.get(code);
+}
+function regionLotCoords(code, now) {
+  const pts = [];
+  const seen = new Set();
+  for (const ym of monthList(now, TRADE_MONTHS)) {
+    for (const r of readRaw(code, ym, 't')?.rows || []) {
+      if (!r[7] || seen.has(r[7])) continue;
+      seen.add(r[7]);
+      const c = readCoord(r[7]);
+      if (c && c.lat) pts.push([c.lat, c.lon]);
+    }
+  }
+  return pts;
+}
+function regionBox(pts) {
+  if (pts.length < 3) return null;
+  const q = (arr, f) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(f * (arr.length - 1))))];
+  const la = pts.map((p) => p[0]).sort((a, b) => a - b);
+  const lo = pts.map((p) => p[1]).sort((a, b) => a - b);
+  const pad = 0.02;
+  const box = [q(la, 0.03) - pad, q(lo, 0.03) - pad, q(la, 0.97) + pad, q(lo, 0.97) + pad];
+  if (box[2] - box[0] > 0.5 || box[3] - box[1] > 0.5) return null;
+  return box.map((v) => +v.toFixed(4));
+}
+async function updateNamed(code, now, deadline) {
+  const cur = readNamed(code);
+  if (cur && Date.now() - Date.parse(cur.at) < 7 * 864e5) return 0;
+  if ((calls.ov || 0) >= Number(process.env.OVERPASS_CALL_LIMIT || 300) || Date.now() + 60000 > deadline) return 1;
+  const box = regionBox(regionLotCoords(code, now));
+  if (!box) return 1;
+  const bb = box.join(',');
+  const query = `[out:json][timeout:90];(way["landuse"="residential"]["name"](${bb});relation["landuse"="residential"]["name"](${bb});way["building"="apartments"]["name"](${bb});relation["building"="apartments"]["name"](${bb}););out center tags;`;
+  for (const url of OVERPASS_URLS) {
+    calls.ov = (calls.ov || 0) + 1;
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'User-Agent': OSM_UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(query), signal: AbortSignal.timeout(120000) });
+      if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+      const data = await res.json();
+      const list = [];
+      for (const e of data.elements || []) {
+        const c = e.center || (e.lat ? e : null);
+        if (!c) continue;
+        const t = e.tags || {};
+        const kind = t.landuse === 'residential' ? 1 : 0;
+        for (const n of new Set([t.name, t['name:ko'], t.alt_name, t.official_name, t.old_name].filter(Boolean))) {
+          if (/^[\s\dA-Za-z-]*동?$/.test(n)) continue; // "101동" 같은 동 번호만 있는 건물 이름은 뺀다
+          list.push([n, +c.lat.toFixed(6), +c.lon.toFixed(6), kind]);
+        }
+      }
+      fs.mkdirSync(path.dirname(namedPath(code)), { recursive: true });
+      fs.writeFileSync(namedPath(code), JSON.stringify({ at: new Date().toISOString(), box, list }));
+      namedCache.set(code, { at: new Date().toISOString(), box, list });
+      coordStats.named = (coordStats.named || 0) + 1;
+      return 0;
+    } catch (err) {
+      console.error(`[${code}] ${err.message}`);
+    }
+  }
+  return 1;
+}
+// 단지 이름 비교용: 괄호 속, "아파트", 띄어쓰기·기호를 뺀다.
+const normName = (s) => String(s || '').replace(/\(.*?\)/g, '').replace(/아파트|APT/gi, '').replace(/[^0-9A-Za-z가-힣]/g, '').toLowerCase();
+function lcsLen(a, b) {
+  let best = 0;
+  const prev = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = 0;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = prev[j];
+      prev[j] = a[i - 1] === b[j - 1] ? diag + 1 : 0;
+      if (prev[j] > best) best = prev[j];
+      diag = tmp;
+    }
+  }
+  return best;
+}
+const distKm = (a, b) => Math.hypot((a[0] - b[0]) * 111, (a[1] - b[1]) * 111 * Math.cos((a[0] * Math.PI) / 180));
+// 실거래 단지 이름과 가장 잘 맞는 지도 단지 위치. near(주소 좌표)가 있으면 그곳에서 3km 넘게 떨어진 같은 이름(다른 지역 같은 브랜드)은 버린다.
+function matchNamed(code, apt, near) {
+  const nm = readNamed(code);
+  const a = normName(apt);
+  if (!nm || a.length < 2) return null;
+  let best = null;
+  for (const [n, lat, lon, kind] of nm.list) {
+    const b = normName(n);
+    if (b.length < 2) continue;
+    let score = 0;
+    if (a === b) score = 1;
+    else if (a.includes(b) || b.includes(a)) {
+      const s = Math.min(a.length, b.length), l = Math.max(a.length, b.length);
+      if (s >= 4 && s / l >= 0.45) score = 0.6 + 0.3 * (s / l);
+    } else {
+      const r = lcsLen(a, b) / Math.max(a.length, b.length);
+      if (r >= 0.75) score = 0.5 * r;
+    }
+    if (!score) continue;
+    const d = near ? distKm(near, [lat, lon]) : 0;
+    if (near && d > 3) continue;
+    score += kind * 0.05 - d * 0.01;
+    if (!best || score > best.score) best = { score, p: [lat, lon] };
+  }
+  return best && best.p;
+}
 async function updateCoords(code, now, deadline) {
   const lots = new Set();
   for (const ym of monthList(now, TRADE_MONTHS)) for (const r of readRaw(code, ym, 't')?.rows || []) if (r[7]) lots.add(r[7]);
   let missing = 0;
   for (const lot of lots) {
     const cur = readCoord(lot);
-    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. OSM까지 찾아보기 전(v 4 미만)의 none은 바로 다시 받는다.
-    if (cur && (cur.lat || (cur.v >= 4 && Date.now() - Date.parse(cur.at) < 30 * 864e5))) continue;
+    // 찾지 못함(none) 기록은 30일 뒤 다시 받는다. 도로로 찾힌 결과를 거르기 전(v 5 미만)의 OSM 좌표와 none은 다시 받는다.
+    if (cur && cur.v >= 5 && (cur.lat || Date.now() - Date.parse(cur.at) < 30 * 864e5)) continue;
+    if (cur && cur.lat && cur.src !== 'osm') continue;
     const bld = readBld(lot);
     const road = bld?.road;
     const queries = osmQueries(bld?.info);
@@ -495,7 +616,7 @@ async function updateCoords(code, now, deadline) {
       continue;
     }
     fs.mkdirSync(path.dirname(coordPath(lot)), { recursive: true });
-    fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6), src } : { at: new Date().toISOString(), none: 1, v: 4 }));
+    fs.writeFileSync(coordPath(lot), JSON.stringify(p ? { at: new Date().toISOString(), lat: +p[0].toFixed(6), lon: +p[1].toFixed(6), src, v: 5 } : { at: new Date().toISOString(), none: 1, v: 5 }));
     coordStats[p ? 'ok' : 'none']++;
     if (p) coordStats[src] = (coordStats[src] || 0) + 1;
   }
@@ -624,6 +745,17 @@ function writeAptFiles(region, now, outDir) {
     const c = readCoord(lot);
     if (c && c.lat) slot(dong, apt).p = [c.lat, c.lon];
   }
+  // 지도에 적힌 단지 이름 위치가 있으면 그것을 쓴다(주소 좌표는 길 위에 찍히는 일이 있어서).
+  for (const [, apts] of byDong) {
+    for (const [apt, a] of Object.entries(apts)) {
+      const m = matchNamed(region.code, apt, a.p);
+      if (m) {
+        a.p = m;
+        coordStats.nameHit = (coordStats.nameHit || 0) + 1;
+        if (region.code === '28290' && (coordStats.nameShown = (coordStats.nameShown || 0) + 1) <= 8) console.log(`단지 이름 위치 예: ${apt} → ${m.join(',')}`);
+      } else coordStats.nameMiss = (coordStats.nameMiss || 0) + 1;
+    }
+  }
   if (!byDong.size) return 0;
   const dir = path.join(outDir, region.code);
   fs.mkdirSync(dir, { recursive: true });
@@ -693,4 +825,4 @@ function writeLongFile(region, now, dir) {
 }
 
 module.exports = {
-  coordStats, updateRegion, updateBuildings, updateCoords, utmkToWgs84, JUSO_KEY, recentTrades, writeAptFiles, calls, SERVICE_KEY, TRADE_MONTHS, RENT_MONTHS, PRESALE_MONTHS };
+  coordStats, updateRegion, updateBuildings, updateCoords, updateNamed, matchNamed, utmkToWgs84, JUSO_KEY, recentTrades, writeAptFiles, calls, SERVICE_KEY, TRADE_MONTHS, RENT_MONTHS, PRESALE_MONTHS };
