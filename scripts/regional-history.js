@@ -553,8 +553,10 @@ function matchNamed(code, apt, near) {
   const a = normName(apt);
   if (!nm || a.length < 2) return null;
   let best = null;
+  const dbg = process.env.COORD_DEBUG && new RegExp(process.env.COORD_DEBUG).test(apt) ? [] : null;
   for (const [n, lat, lon, kind] of nm.list) {
     const b = normName(n);
+    if (dbg && /어바니티|차$/.test(n)) dbg.push(`${n}@${lat},${lon}`);
     if (b.length < 2) continue;
     let score = 0;
     if (a === b) score = 1;
@@ -571,6 +573,7 @@ function matchNamed(code, apt, near) {
     score += kind * 0.05 - d * 0.01;
     if (!best || score > best.score) best = { score, p: [lat, lon] };
   }
+  if (dbg) console.log(`좌표 점검: ${apt} 주소=${near} 고름=${best && best.p} 후보=${dbg.join(' | ')}`);
   return best && best.p;
 }
 async function updateCoords(code, now, deadline) {
