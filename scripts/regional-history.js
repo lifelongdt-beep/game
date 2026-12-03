@@ -460,7 +460,8 @@ function osmQueries(info) {
 // 지도에 적힌 단지 이름 위치: 오픈스트리트맵에서 시군구 범위 안의 이름 있는 아파트 단지(주거지역·아파트 건물)를 한 번에 받아
 // .cache/regions-raw/coord/named/<시군구>.json = { at, list: [[이름, 위도, 경도, 1 단지/0 건물]] }에 두고 7일마다 새로 받는다.
 // 범위는 그 시군구 필지 주소 좌표에서 잡는다(주소 좌표가 아직 없는 시군구는 다음 날로 미룬다).
-const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// 보조 서버 중에는 지도 자료가 오래된 곳이 있어(최근 단지가 빠짐) 본 서버를 여러 번 시도한다.
+const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const namedPath = (code) => path.join(RAW_DIR, 'coord', 'named', `${code}.json`);
 const namedCache = new Map();
 function readNamed(code) {
@@ -498,7 +499,7 @@ function regionBox(pts) {
 }
 async function updateNamed(code, now, deadline) {
   const cur = readNamed(code);
-  if (cur && cur.v >= 2 && Date.now() - Date.parse(cur.at) < 7 * 864e5) return 0;
+  if (cur && cur.v >= 3 && Date.now() - Date.parse(cur.at) < 7 * 864e5) return 0;
   if ((calls.ov || 0) >= Number(process.env.OVERPASS_CALL_LIMIT || 300) || Date.now() + 60000 > deadline) return 1;
   const box = regionBox(regionLotCoords(code, now));
   if (!box) return 1;
@@ -526,8 +527,8 @@ async function updateNamed(code, now, deadline) {
         }
       }
       fs.mkdirSync(path.dirname(namedPath(code)), { recursive: true });
-      fs.writeFileSync(namedPath(code), JSON.stringify({ at: new Date().toISOString(), v: 2, box, list }));
-      namedCache.set(code, { at: new Date().toISOString(), v: 2, box, list });
+      fs.writeFileSync(namedPath(code), JSON.stringify({ at: new Date().toISOString(), v: 3, box, list }));
+      namedCache.set(code, { at: new Date().toISOString(), v: 3, box, list });
       coordStats.named = (coordStats.named || 0) + 1;
       return 0;
     } catch (err) {
@@ -603,8 +604,9 @@ function coreScore(a, b, locWords) {
     if (!rest.length || sh.length / lo.length >= 0.8) return 0.6 + 0.3 * (sh.length / lo.length);
     return 0;
   }
-  const r = lcsLen(a, b) / Math.max(a.length, b.length);
-  return r >= 0.75 ? 0.5 * r : 0;
+  const l = lcsLen(a, b);
+  const r = l / Math.max(a.length, b.length);
+  return l >= 5 && r >= 0.8 ? 0.5 * r : 0;
 }
 // 지도에 적힌 이름만으로는 어느 단지인지 가릴 수 없는 곳(같은 이름이 두 곳 등)은 사람이 지도에서 확인한 위치를 쓴다.
 let posFix = null;
@@ -642,6 +644,7 @@ function matchNamedFull(code, apt, near, dongs) {
     else if (A.cha !== B.cha) score -= 0.1;
     if (A.dan && A.dan === B.dan) score += 0.2;
     if (A.station && A.station === B.station) score += 0.1;
+    else if (A.station && !B.station) score -= 0.15;
     const d = near ? distKm(near, B.p) : 0;
     if (near && d > 3) continue;
     score += B.kind * 0.03 - d * 0.005;
