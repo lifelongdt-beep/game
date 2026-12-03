@@ -503,7 +503,7 @@ async function updateNamed(code, now, deadline) {
   const box = regionBox(regionLotCoords(code, now));
   if (!box) return 1;
   const bb = box.join(',');
-  const query = `[out:json][timeout:180];(nwr["landuse"~"^(residential|construction)$"]["name"](${bb});nwr["building"~"^(apartments|residential|yes|construction)$"]["name"~"아파트|단지|[가-힣]{5,}"]["name"!~"[0-9]+동$"](${bb});nwr["place"~"^(neighbourhood|quarter)$"]["name"~"아파트|단지"](${bb}););out center tags;`;
+  const query = `[out:json][timeout:180];(nwr["landuse"~"^(residential|construction)$"]["name"](${bb});nwr["building"~"^(apartments|residential|yes|construction)$"]["name"]["name"!~"동$"](${bb});nwr["place"~"^(neighbourhood|quarter)$"]["name"](${bb}););out center tags;`;
   for (const url of OVERPASS_URLS) {
     calls.ov = (calls.ov || 0) + 1;
     try {
@@ -520,7 +520,7 @@ async function updateNamed(code, now, deadline) {
         const t = e.tags || {};
         const kind = t.landuse ? 2 : t.building ? 1 : 0;
         for (const n of new Set([t.name, t['name:ko'], t.alt_name, t.official_name, t.old_name].filter(Boolean))) {
-          if (/^[\s\dA-Za-z-]*동?$/.test(n)) continue; // "101동" 같은 동 번호만 있는 건물 이름은 뺀다
+          if (/^[\s\dA-Za-z-]*동?$/.test(n) || n.replace(/\s/g, '').length < 4) continue; // "101동" 같은 동 번호만 있는 건물 이름은 뺀다
           if (!t.landuse && !t.building && !/아파트|단지|마을/.test(n)) continue; // 동네 이름은 아파트 이름처럼 보일 때만
           list.push([n, +c.lat.toFixed(6), +c.lon.toFixed(6), kind]);
         }
@@ -591,7 +591,7 @@ function placesOf(code) {
   namedPlaces.set(code, out);
   return out;
 }
-// 한쪽 이름이 다른 쪽에 들어 있으면 같은 단지로 보되, 남는 말이 지역 이름(인천·검단·동 이름 등)이거나 아주 짧을 때만.
+// 한쪽 이름이 다른 쪽에 들어 있으면 같은 단지로 보되, 남는 말이 지역 이름(인천·검단·동 이름 등)뿐이거나 이름의 대부분(80% 이상)이 겹칠 때만.
 // ("힐스테이트"와 "힐스테이트불로포레스트"처럼 남는 말이 다른 단지 이름이면 다른 단지)
 function coreScore(a, b, locWords) {
   if (a === b) return 1;
@@ -600,7 +600,7 @@ function coreScore(a, b, locWords) {
     if (sh.length < 3) return 0;
     let rest = lo.replace(sh, '');
     for (const w of [...(locWords || [])].sort((x, y) => y.length - x.length)) rest = rest.split(w).join('');
-    if (rest.length <= 2 || sh.length / lo.length >= 0.75) return 0.6 + 0.3 * (sh.length / lo.length);
+    if (!rest.length || sh.length / lo.length >= 0.8) return 0.6 + 0.3 * (sh.length / lo.length);
     return 0;
   }
   const r = lcsLen(a, b) / Math.max(a.length, b.length);
