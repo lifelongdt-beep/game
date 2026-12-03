@@ -504,7 +504,7 @@ async function updateNamed(code, now, deadline) {
   const box = regionBox(regionLotCoords(code, now));
   if (!box) return 1;
   const bb = box.join(',');
-  const query = `[out:json][timeout:180];(nwr["landuse"~"^(residential|construction)$"]["name"](${bb});nwr["building"~"^(apartments|residential|yes|construction)$"]["name"]["name"!~"동$"](${bb});nwr["place"~"^(neighbourhood|quarter)$"]["name"](${bb}););out center tags;`;
+  const query = `[out:json][timeout:90];(way["landuse"~"^(residential|construction)$"]["name"](${bb});relation["landuse"~"^(residential|construction)$"]["name"](${bb});way["building"="apartments"]["name"](${bb});relation["building"="apartments"]["name"](${bb}););out center tags;`;
   for (const url of OVERPASS_URLS) {
     calls.ov = (calls.ov || 0) + 1;
     try {
