@@ -556,7 +556,7 @@ function matchNamed(code, apt, near) {
   const dbg = process.env.COORD_DEBUG && new RegExp(process.env.COORD_DEBUG).test(apt) ? [] : null;
   for (const [n, lat, lon, kind] of nm.list) {
     const b = normName(n);
-    if (dbg && /어바니티|차$/.test(n)) dbg.push(`${n}@${lat},${lon}`);
+    if (dbg && new RegExp(process.env.COORD_DEBUG).test(n)) dbg.push(`${n}@${lat},${lon}`);
     if (b.length < 2) continue;
     let score = 0;
     if (a === b) score = 1;
@@ -756,7 +756,10 @@ function writeAptFiles(region, now, outDir) {
         a.p = m;
         coordStats.nameHit = (coordStats.nameHit || 0) + 1;
         if (region.code === '28290' && (coordStats.nameShown = (coordStats.nameShown || 0) + 1) <= 8) console.log(`단지 이름 위치 예: ${apt} → ${m.join(',')}`);
-      } else coordStats.nameMiss = (coordStats.nameMiss || 0) + 1;
+      } else {
+        coordStats.nameMiss = (coordStats.nameMiss || 0) + 1;
+        if (process.env.COORD_DEBUG) console.log(`좌표 점검: 이름 못 찾음 ${apt} 주소=${a.p}`);
+      }
     }
   }
   if (!byDong.size) return 0;
