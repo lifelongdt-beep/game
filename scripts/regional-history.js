@@ -460,7 +460,7 @@ function osmQueries(info) {
 // 지도에 적힌 단지 이름 위치: 오픈스트리트맵에서 시군구 범위 안의 이름 있는 아파트 단지(주거지역·아파트 건물)를 한 번에 받아
 // .cache/regions-raw/coord/named/<시군구>.json = { at, list: [[이름, 위도, 경도, 1 단지/0 건물]] }에 두고 7일마다 새로 받는다.
 // 범위는 그 시군구 필지 주소 좌표에서 잡는다(주소 좌표가 아직 없는 시군구는 다음 날로 미룬다).
-const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OVERPASS_URLS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const namedPath = (code) => path.join(RAW_DIR, 'coord', 'named', `${code}.json`);
 const namedCache = new Map();
 function readNamed(code) {
@@ -503,13 +503,16 @@ async function updateNamed(code, now, deadline) {
   const box = regionBox(regionLotCoords(code, now));
   if (!box) return 1;
   const bb = box.join(',');
-  const query = `[out:json][timeout:120];(nwr["landuse"~"^(residential|construction)$"]["name"](${bb});nwr["building"]["name"](${bb});nwr["place"~"^(neighbourhood|quarter)$"]["name"](${bb}););out center tags;`;
+  const query = `[out:json][timeout:180];(nwr["landuse"~"^(residential|construction)$"]["name"](${bb});nwr["building"~"^(apartments|residential|yes|construction)$"]["name"~"아파트|단지|[가-힣]{5,}"]["name"!~"[0-9]+동$"](${bb});nwr["place"~"^(neighbourhood|quarter)$"]["name"~"아파트|단지"](${bb}););out center tags;`;
   for (const url of OVERPASS_URLS) {
     calls.ov = (calls.ov || 0) + 1;
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'User-Agent': OSM_UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(query), signal: AbortSignal.timeout(120000) });
       if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-      const data = await res.json();
+      const text = await res.text();
+      if (!text.trim().startsWith('{')) throw new Error(`Overpass 응답이 JSON이 아님: ${text.replace(/\s+/g, ' ').slice(0, 160)}`);
+      const data = JSON.parse(text);
+      if (data.remark && !(data.elements || []).length) throw new Error(`Overpass: ${data.remark.slice(0, 160)}`);
       const list = [];
       for (const e of data.elements || []) {
         const c = e.center || (e.lat ? e : null);
@@ -529,6 +532,7 @@ async function updateNamed(code, now, deadline) {
       return 0;
     } catch (err) {
       console.error(`[${code}] ${err.message}`);
+      await sleep(10000);
     }
   }
   return 1;
@@ -587,11 +591,16 @@ function placesOf(code) {
   namedPlaces.set(code, out);
   return out;
 }
-function coreScore(a, b) {
+// 한쪽 이름이 다른 쪽에 들어 있으면 같은 단지로 보되, 남는 말이 지역 이름(인천·검단·동 이름 등)이거나 아주 짧을 때만.
+// ("힐스테이트"와 "힐스테이트불로포레스트"처럼 남는 말이 다른 단지 이름이면 다른 단지)
+function coreScore(a, b, locWords) {
   if (a === b) return 1;
   if (a.includes(b) || b.includes(a)) {
-    const s = Math.min(a.length, b.length), l = Math.max(a.length, b.length);
-    if (s >= 3 && s / l >= 0.4) return 0.6 + 0.3 * (s / l);
+    const [sh, lo] = a.length <= b.length ? [a, b] : [b, a];
+    if (sh.length < 3) return 0;
+    let rest = lo.replace(sh, '');
+    for (const w of [...(locWords || [])].sort((x, y) => y.length - x.length)) rest = rest.split(w).join('');
+    if (rest.length <= 2 || sh.length / lo.length >= 0.75) return 0.6 + 0.3 * (sh.length / lo.length);
     return 0;
   }
   const r = lcsLen(a, b) / Math.max(a.length, b.length);
@@ -612,17 +621,21 @@ function fixedPos(code, apt) {
 // 실거래 단지 이름과 가장 잘 맞는 지도 단지 위치와 그 지도 이름.
 // 역 이름이 다르거나(신검단중앙역 vs 검단호수공원역), 차수·단지 번호가 서로 다르면 다른 단지로 본다.
 // near(주소 좌표)가 있으면 그곳에서 3km 넘게 떨어진 같은 이름(다른 지역 같은 브랜드)은 버린다.
-function matchNamedFull(code, apt, near) {
+function matchNamedFull(code, apt, near, dongs) {
+  const locWords = ['인천', '검단', '신도시', 'lh', '엘에이치', ...(dongs || []).map((d) => normName(d).replace(/[0-9]*동$|[0-9]*가$|리$/, '')).filter((w) => w.length >= 2)];
   const fx = fixedPos(code, apt);
   if (fx) return { p: fx, name: '(직접 확인한 위치)' };
   const A = parseName(apt);
   if (A.n.length < 2) return null;
   let best = null;
-  for (const B of placesOf(code)) {
+  const places = placesOf(code);
+  for (const B of places) {
     if (A.station && B.station && A.station !== B.station) continue;
     if (A.cha && B.cha && A.cha !== B.cha) continue;
     if (A.dan && B.dan && A.dan !== B.dan) continue;
-    let score = A.n === B.n ? 1.2 : coreScore(A.core, B.core);
+    // 실거래 이름에 차수가 없는데 지도 이름이 2차 이상이면, 같은 이름의 다른 차수가 지도에 없고 주소 좌표에서 1km 안일 때만 같은 단지로 본다.
+    if (!A.cha && B.cha > 1 && (A.core !== B.core || !near || distKm(near, B.p) > 1 || places.some((C) => C !== B && C.core === B.core && C.cha !== B.cha))) continue;
+    let score = A.n === B.n ? 1.2 : coreScore(A.core, B.core, locWords);
     if (!score) continue;
     if (A.cha && A.cha === B.cha) score += 0.2;
     else if (!A.cha && B.cha === 1) score += 0.1;
@@ -636,8 +649,8 @@ function matchNamedFull(code, apt, near) {
   }
   return best;
 }
-function matchNamed(code, apt, near) {
-  const m = matchNamedFull(code, apt, near);
+function matchNamed(code, apt, near, dongs) {
+  const m = matchNamedFull(code, apt, near, dongs);
   return m ? m.p : null;
 }
 async function updateCoords(code, now, deadline) {
@@ -815,7 +828,7 @@ function writeAptFiles(region, now, outDir) {
   // 지도에 적힌 단지 이름 위치가 있으면 그것을 쓴다(주소 좌표는 길 위에 찍히는 일이 있어서).
   for (const [, apts] of byDong) {
     for (const [apt, a] of Object.entries(apts)) {
-      const full = matchNamedFull(region.code, apt, a.p);
+      const full = matchNamedFull(region.code, apt, a.p, region.dongs);
       const m = full && full.p;
       if (process.env.COORD_DEBUG && region.code === '28290') console.log(`좌표 대조: ${apt} → ${full ? full.name + ' @' + m.join(',') : '이름 없음, 주소 ' + a.p}`);
       if (m) {
