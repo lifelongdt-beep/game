@@ -125,7 +125,7 @@ function compactArticle(a) {
     d: a.pubDate && !isNaN(new Date(a.pubDate)) ? new Date(a.pubDate).toISOString() : null,
     tp: topicsOf(a.title),
     // 가치 등급(P 정책, A 지표, X 행사·광고 등 제외, - 판단 불가): 화면의 카드뉴스가 기사를 고르는 기준(검단 카드뉴스와 같은 규칙)
-    g: tierOf(a.title, { local: null }),
+    g: tierOf(a.title, { local: null, transportA: true }),
   };
 }
 
