@@ -134,7 +134,8 @@ async function fetchLocalNewsForRegion(rule) {
     const head = headOf(title);
     return rule.any.some((k) => head.includes(k)) && rule.all.every((k) => head.includes(k)) && isRealEstateNews(head);
   };
-  return (await fetchNewsSafe(`${rule.query} ${LOCAL_TOPIC_QUERY} when:1d`, LOCAL_NEWS_COUNT, filter)).map(compactArticle);
+  // 동네 기사는 하루에 한 건도 없는 곳이 많아 최근 3일까지 찾는다(카드뉴스도 발행 3일 안의 기사까지 쓴다).
+  return (await fetchNewsSafe(`${rule.query} ${LOCAL_TOPIC_QUERY} when:3d`, LOCAL_NEWS_COUNT, filter)).map(compactArticle);
 }
 
 async function fetchNationalNews() {

@@ -625,7 +625,7 @@ ul.rec .right{text-align:right;white-space:nowrap}
 
   function renderNews() {
     var local = (current.news || []).filter(matchesTopics);
-    var emptyLocal = selectedTopics.length ? '고른 주제의 동네 소식이 오늘은 없어요.' : '지난 24시간 동안 이 동네 부동산 소식이 없어요.';
+    var emptyLocal = selectedTopics.length ? '고른 주제의 동네 소식이 오늘은 없어요.' : '최근 3일 동안 이 동네 부동산 소식이 없어요.';
     $('localNews').innerHTML = newsHtml(local, emptyLocal);
     if (!national) { $('nationalNews').innerHTML = '<p class="note">전국 뉴스를 불러오지 못했어요.</p>'; return; }
     var list;
@@ -735,7 +735,8 @@ ul.rec .right{text-align:right;white-space:nowrap}
     var nat = [];
     if (national) {
       var pool = selectedTopics.length ? [].concat.apply([], selectedTopics.map(function (k) { return national.topics[k] || []; })) : (national.main || []);
-      nat = cnPick(pool.filter(function (a) { return a.g === 'P' || a.g === 'A'; }), local.length ? 1 : 2, skip);
+      // 동네 기사가 없으면 전국 기사 3장(1장은 표지, 2장은 전국 카드)
+      nat = cnPick(pool.filter(function (a) { return a.g === 'P' || a.g === 'A'; }), local.length ? 1 : 3, skip);
     }
     var coverA = local[0] || nat.shift();
     if (coverA) cards.push(cnCover(coverA, local[0] ? name : '전국'));
