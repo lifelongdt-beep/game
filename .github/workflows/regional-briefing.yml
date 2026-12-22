@@ -32,7 +32,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 예약/수동 실행이 동시성 그룹에서 대기하는 동안 다른 지역 브리핑 실행이
+      # 자료를 먼저 올렸으면, 같은 수집을 반복하지 않고 건너뛴다.
+      # 건너뛰지 않을 때는 수집 전에 최신 main으로 이동해 옛 커밋에서 출발하지 않는다.
+      # 일부 지역만 지정한 수동 실행은 의도한 재수집으로 보고 건너뛰지 않는다.
+      - name: Skip duplicate run and sync to latest main
+        id: sync
+        env:
+          REGION_CODES: ${{ github.event.inputs.region_codes }}
+        run: |
+          git fetch origin main
+          if [ -z "$REGION_CODES" ] && git log --oneline "$GITHUB_SHA..origin/main" --author='github-actions\[bot\]' -- docs/regions | grep -q .; then
+            echo "::notice::이 실행이 대기하는 동안 지역 브리핑 자료가 이미 갱신돼 중복 수집을 건너뜁니다."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          git reset --hard origin/main
+
       - name: Set up Node.js
+        if: steps.sync.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -40,6 +59,7 @@ jobs:
       # 시군구·달별 실거래 원자료(매매 3년·전월세 2년)는 저장소에 올리지 않고 Actions 캐시로 실행 사이에 보존한다.
       # 캐시가 지워지면(7일 넘게 안 쓰였을 때 등) 하루 호출 한도 안에서 며칠에 걸쳐 다시 채운다.
       - name: Restore raw transaction cache
+        if: steps.sync.outputs.skip != 'true'
         uses: actions/cache/restore@v4
         with:
           path: .cache/regions-raw
@@ -49,6 +69,7 @@ jobs:
       # 뉴스 핵심 내용(기사 첫머리)을 읽으려면 진짜 브라우저가 필요하다(구글 뉴스 링크는 브라우저에서만 기사로 넘어감).
       # 설치에 실패해도 뉴스 제목·실거래는 그대로 모은다(핵심 내용만 빠짐).
       - name: Install Playwright for news summaries
+        if: steps.sync.outputs.skip != 'true'
         continue-on-error: true
         run: |
           for i in 1 2 3; do
@@ -61,6 +82,7 @@ jobs:
           exit 1
 
       - name: Collect regional news and transactions
+        if: steps.sync.outputs.skip != 'true'
         env:
           DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
           BLD_SERVICE_KEY: ${{ secrets.BLD_SERVICE_KEY }}
@@ -73,25 +95,59 @@ jobs:
         run: node scripts/regional-briefing.js
 
       - name: Save raw transaction cache
-        if: always()
+        if: always() && steps.sync.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           path: .cache/regions-raw
           key: regions-raw-${{ github.run_id }}
 
       - name: Publish regional data
+        if: steps.sync.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/regions
-          if git diff --cached --quiet; then
+
+          # 이번 수집이 바꾼 docs/regions 파일만 따로 보관한다.
+          # 일부 지역만 수집한 실행이 다른 지역의 최신 자료를 옛 파일로
+          # 되돌리지 않게 하기 위해서다. 삭제된 파일도 목록에 남긴다.
+          rm -rf /tmp/regional-generated /tmp/regional-changed.z
+          mkdir -p /tmp/regional-generated
+          { git diff --name-only -z HEAD -- docs/regions; git ls-files --others --exclude-standard -z -- docs/regions; } > /tmp/regional-changed.z
+          if [ ! -s /tmp/regional-changed.z ]; then
             echo "변경 사항 없음, 커밋 생략"
             exit 0
           fi
-          git commit -m "docs: 지역 브리핑 자료 갱신"
-          # 아침 뉴스 워크플로가 그 사이 main에 커밋했을 수 있어 받아서 올린다(두 워크플로가 건드리는 파일은 겹치지 않는다).
+          while IFS= read -r -d '' path; do
+            if [ -f "$path" ]; then
+              mkdir -p "/tmp/regional-generated/$(dirname "$path")"
+              cp -a "$path" "/tmp/regional-generated/$path"
+            fi
+          done < /tmp/regional-changed.z
+
+          # 수집 중 main이 움직였으면 rebase 충돌 대신 최신 main 위에
+          # 이번에 생성한 파일만 다시 얹어 커밋한다.
+          # docs/regions 밖의 원격 변경은 그대로 보존된다.
           for i in 1 2 3; do
-            git pull --rebase origin main && git push && exit 0
+            git fetch origin main
+            git reset --hard origin/main
+            while IFS= read -r -d '' path; do
+              if [ -f "/tmp/regional-generated/$path" ]; then
+                mkdir -p "$(dirname "$path")"
+                cp -a "/tmp/regional-generated/$path" "$path"
+              else
+                rm -f "$path"
+              fi
+            done < /tmp/regional-changed.z
+            git add -A docs/regions
+            if git diff --cached --quiet; then
+              echo "최신 main과 같아 커밋 생략"
+              exit 0
+            fi
+            git commit -m "docs: 지역 브리핑 자료 갱신"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "::warning::push가 거부돼 최신 main 기준으로 다시 시도합니다. ($i/3)"
             sleep $((i * 10))
           done
           exit 1
